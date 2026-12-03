@@ -127,7 +127,7 @@ OrderSearch(
     penalty_discount=1.0,
     alpha_w=None,
     n_restarts=2,
-    polish="ges",
+    polish="xges",
     n_pair_candidates=0,
     init="ges",
     max_iter=None,
@@ -139,7 +139,7 @@ OrderSearch(
 
 **Scoring an order.** For each node, `OrderScorer` climbs greedily among the node's predecessors, adding or removing the parent of largest gain while the gain is positive, as in MCTS-BN. The climb is deterministic, so its result depends only on the predecessor set, and when that set changes the scorer replays the stored path instead of climbing again: a candidate that was never chosen can be removed without changing anything, and a new one changes the path only if it beats a step that was taken. The answer is the one a climb from scratch gives. With `n_restarts`, each node climbs again without the first parent the previous climb chose, and keeps the best family.
 
-**The local search.** A move takes one variable and reinserts it at the position of the order that scores best, the neighbourhood of OBS and BOSS. All positions are scored in one sweep in which the variable jumps over its neighbours one at a time; a jump changes only the two nodes involved, and most jumps provably change neither, so the scorer is asked only about the rest. The search moves until no reinsertion improves the order. Then GES (or XGES, with `polish="xges"`) starts from the order's network and adds the arcs the order rules out, which several coordinated reinsertions would otherwise be needed to reach.
+**The local search.** A move takes one variable and reinserts it at the position of the order that scores best, the neighbourhood of OBS and BOSS. All positions are scored in one sweep in which the variable jumps over its neighbours one at a time; a jump changes only the two nodes involved, and most jumps provably change neither, so the scorer is asked only about the rest. The search moves until no reinsertion improves the order. Then XGES (or GES, with `polish="ges"`) starts from the order's network and adds the arcs the order rules out, which several coordinated reinsertions would otherwise be needed to reach.
 
 **The iterated search.** It starts from a topological order of the network GES (or XGES, `init="xges"`) learns on the same score; that first network is learned before `time_limit` starts counting. Each iteration kicks the best network found so far, half the time to a random topological order of it and otherwise to that order with `ceil(ln p)` random transpositions, runs a local search from there, and moves to the result if it scores at least as well, so plateaus are crossed. `max_iter` counts kicks; at least one of `max_iter` and `time_limit` must be set. With an integer `random_state` and `max_iter` alone the result is reproducible.
 
