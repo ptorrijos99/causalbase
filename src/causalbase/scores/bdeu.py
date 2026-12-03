@@ -130,6 +130,13 @@ class BDeuScore(_DiscreteScore):
         dozen variables, and about the same below that.
     prior : {"bernoulli", "tetrad"}, default="bernoulli"
         The structure prior.
+    sparse : bool, default=False
+        Score BDs (Scutari 2016, "An empirical-Bayes score for discrete
+        Bayesian networks") instead of BDeu: the imaginary sample `ess` is
+        spread over the ``q~`` parent configurations that occur in the data
+        rather than over all ``q``, so that configurations never observed do
+        not dilute the prior of the others. The two coincide when every
+        configuration occurs. The exact searches do not take it.
     n_jobs : int, default=1
         Threads of the compiled kernels for large batches of candidate parents
         and for the exact search; -1 is every thread numba has. Results do
@@ -187,6 +194,7 @@ class BDeuScore(_DiscreteScore):
         expected_parents: float | None = 1.0,
         prior: Prior = "bernoulli",
         n_jobs: int = 1,
+        sparse: bool = False,
     ) -> None:
         if not 0 < ess < math.inf:
             raise ValueError(f"ess must be positive and finite, got {ess}")
@@ -206,6 +214,11 @@ class BDeuScore(_DiscreteScore):
         else:
             super().__init__(data, expected_parents, n_jobs)
         self.ess = float(ess)
+        self.sparse = bool(sparse)
+        # What the kernels take: a negative equivalent sample size asks them for BDs.
+        self._kess = -self.ess if self.sparse else self.ess
+        # BDeu is score-equivalent; BDs is not (Scutari, 2016).
+        self.score_equivalent = not self.sparse
         self.prior: Prior = prior
         self._compiled: CompiledBDeu | None = None
 
@@ -220,19 +233,24 @@ class BDeuScore(_DiscreteScore):
             from causalbase.scores._compiled import CompiledBDeu
 
             self._compiled = CompiledBDeu(
-                self.data, self.ess, self.expected_parents, self.n_jobs, prior=self.prior
+                self.data,
+                self.ess,
+                self.expected_parents,
+                self.n_jobs,
+                prior=self.prior,
+                sparse=self.sparse,
             )
         return self._compiled
 
     def compute_family(self, node: int, parents: npt.NDArray[np.int64]) -> float:
-        """Return the BDeu log marginal likelihood of the family."""
-        return self._count(node, parents, self.ess)
+        """Return the BDeu (or BDs) log marginal likelihood of the family."""
+        return self._count(node, parents, self._kess)
 
     def compute_extensions(
         self, node: int, parents: npt.NDArray[np.int64], extra: npt.NDArray[np.int64]
     ) -> npt.NDArray[np.float64]:
-        """Return the BDeu of every extension, counted together."""
-        return self._count_extensions(node, parents, extra, self.ess)
+        """Return the BDeu (or BDs) of every extension, counted together."""
+        return self._count_extensions(node, parents, extra, self._kess)
 
 
 class _TetradPriorBDeuScore(BDeuScore):
@@ -266,7 +284,9 @@ class _TetradPriorBDeuScore(BDeuScore):
         """
         from causalbase.scores._tetrad import TetradBDeuReference
 
-        return TetradBDeuReference(self.data, self.ess, self.expected_parents or 0.0).bdeu
+        return TetradBDeuReference(
+            self.data, self.ess, self.expected_parents or 0.0, sparse=self.sparse
+        ).bdeu
 
 
 class BICScore(_DiscreteScore):
@@ -296,6 +316,8 @@ class BICScore(_DiscreteScore):
     Not safe to share between threads, for the reasons given in
     :class:`BDeuScore`.
     """
+
+    score_equivalent = True
 
     def __init__(
         self,

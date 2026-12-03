@@ -72,11 +72,24 @@ def test_order_search_takes_the_polish_and_the_prior(alarm_small):
     )
 
 
+def test_every_local_search_ends_with_xges_by_default(alarm_small):
+    """The defaults give ILS-GES as published: each local search ends with XGES."""
+    from causalbase.order.polished import PolishedILS
+
+    assert OrderSearch().polish == "xges"
+    fast = BDeuScore(alarm_small)
+    one = order_search(fast, max_iter=1, random_state=0)
+    assert one.dag == order_search(fast, polish="xges", max_iter=1, random_state=0).dag
+    import inspect
+
+    assert inspect.signature(PolishedILS).parameters["polish"].default == "xges"
+
+
 def test_order_search_follows_the_estimator_protocol(alarm_small):
     model = OrderSearch()
     with pytest.raises(NotFittedError):
         _ = model.adjacency_
-    assert repr(OrderSearch(polish="xges")) == "OrderSearch(polish='xges')"
+    assert repr(OrderSearch(polish="ges")) == "OrderSearch(polish='ges')"
     assert repr(OrderSearch(n_restarts=0, random_state=3)) == (
         "OrderSearch(n_restarts=0, random_state=3)"
     )

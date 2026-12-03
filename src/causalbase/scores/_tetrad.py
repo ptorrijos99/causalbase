@@ -38,6 +38,8 @@ class TetradBDeuReference:
     structure_prior : float
         Tetrad's structure prior ``e`` (expected parents among ``N - 1``); 0
         leaves the prior out.
+    sparse : bool
+        BDs instead of BDeu (see :class:`~causalbase.scores.BDeuScore`).
 
     Attributes
     ----------
@@ -47,7 +49,12 @@ class TetradBDeuReference:
     """
 
     def __init__(
-        self, data: DiscreteDataset, ess: float = 1.0, structure_prior: float = 1.0
+        self,
+        data: DiscreteDataset,
+        ess: float = 1.0,
+        structure_prior: float = 1.0,
+        *,
+        sparse: bool = False,
     ) -> None:
         self.data = data
         self.n_vars = data.n_vars
@@ -61,7 +68,7 @@ class TetradBDeuReference:
         else:
             expected = None
             self._offset = 0.0
-        self.bdeu = BDeuScore(data, ess=ess, expected_parents=expected)
+        self.bdeu = BDeuScore(data, ess=ess, expected_parents=expected, sparse=sparse)
 
     def local_score(self, node: int, parents: Collection[int]) -> float:
         """Local score of ``node`` given ``parents``, as Tetrad 7.6.5 computes it."""

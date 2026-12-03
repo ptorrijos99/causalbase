@@ -149,8 +149,9 @@ def test_order_search_gives_what_it_gave_before(alarm_small):
     # Before the evaluator and the counting kernel were optimised (restarts=2, seed 5, 6 kicks).
     score = BDeuScore(alarm_small, prior="tetrad")
     res = order_search(
-        score, list(range(alarm_small.n_vars)), n_restarts=2, max_iter=6, random_state=5
-    )
+        score, list(range(alarm_small.n_vars)), n_restarts=2, max_iter=6, random_state=5,
+        polish="ges",
+    )  # fmt: skip
     # Recorded on Linux; the last bit of a sum of lgamma terms differs between platforms' libm.
     assert res.score == pytest.approx(-6080.819658808304, rel=1e-13)
     assert res.info["accepted"] == 6
@@ -180,3 +181,169 @@ def test_order_search_under_a_tight_cache_budget_finds_the_same_network(alarm_sm
     tight = order_search(score, max_iter=3, random_state=4, cache_mb=0.05)
     assert tight.score == free.score
     assert sorted(tight.dag.edges()) == sorted(free.dag.edges())
+
+
+# Ablation options: kick, acceptance and polish.
+
+ALARM_SMALL_SEED11_EDGES = [
+    (0, 11), (4, 12), (4, 24), (5, 25), (5, 28), (10, 11), (10, 17), (11, 7), (11, 20), (12, 32),
+    (13, 9), (14, 7), (14, 20), (14, 23), (14, 33), (14, 36), (15, 6), (18, 9), (18, 12), (20, 23),
+    (20, 24), (20, 33), (22, 30), (26, 3), (26, 34), (27, 34), (29, 16), (29, 19), (29, 26),
+    (29, 27), (31, 36), (32, 6), (32, 13), (32, 25), (32, 28), (33, 4), (33, 22), (34, 13),
+    (36, 30),
+]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def asia():
+    from causalbase.datasets import load_asia
+
+    return load_asia().data
+
+
+def _forbidden(*args, **kwargs):
+    raise AssertionError("must not be called")
+
+
+def _record_locals(ils):
+    """Wrap ``ils._local`` and return the list its results ``(order, dag, score)`` go to."""
+    outs, local = [], ils._local
+
+    def recorded(*args, **kwargs):
+        out = local(*args, **kwargs)
+        outs.append(out)
+        return out
+
+    ils._local = recorded
+    return outs
+
+
+def _record_kicks(ils):
+    """Wrap ``ils.kick`` and return the list its calls ``(dag, order, kicked order)`` go to."""
+    kicks, kick = [], ils.kick
+
+    def recorded(dag, order):
+        out = kick(dag, order)
+        kicks.append((dag, list(order), list(out)))
+        return out
+
+    ils.kick = recorded
+    return kicks
+
+
+def _best_so_far(outs, strict=False):
+    """Index of the best local search after each one (ties move the best unless strict)."""
+    best, out = 0, [0]
+    for i in range(1, len(outs)):
+        gap = outs[i][-1] - outs[best][-1]
+        if gap > 1e-9 or (not strict and gap >= -1e-9):
+            best = i
+        out.append(best)
+    return out
+
+
+def test_order_search_defaults_spelled_out_give_what_they_gave_before(alarm_small):
+    # Recorded before kick, accept and polish="none" existed (restarts=2, seed 11, 6 kicks).
+    score = BDeuScore(alarm_small, prior="tetrad")
+    res = order_search(
+        score, list(range(alarm_small.n_vars)), max_iter=6, random_state=11,
+        kick="mixed", accept="ties", polish="ges",
+    )  # fmt: skip
+    assert sorted(res.dag.edges()) == ALARM_SMALL_SEED11_EDGES
+    assert res.info["accepted"] == 5
+    assert [i for _, i, _ in res.trace] == [0, 1]
+    assert [s for _, _, s in res.trace] == pytest.approx(
+        [-6086.293778190449, -6055.23775284225], rel=1e-13
+    )
+    # The defaults are these options with the XGES step (the default since it became ILS-GES).
+    spelled = order_search(
+        score, list(range(alarm_small.n_vars)), max_iter=6, random_state=11,
+        kick="mixed", accept="ties", polish="xges",
+    )  # fmt: skip
+    default = order_search(score, list(range(alarm_small.n_vars)), max_iter=6, random_state=11)
+    assert sorted(default.dag.edges()) == sorted(spelled.dag.edges())
+    assert default.info == spelled.info and default.score == spelled.score
+
+
+def test_order_search_rejects_an_unknown_kick_or_acceptance(asia):
+    score = BDeuScore(asia)
+    with pytest.raises(ValueError, match="kick"):
+        order_search(score, list(range(asia.n_vars)), kick="flip", max_iter=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="accept"):
+        order_search(score, list(range(asia.n_vars)), accept="any", max_iter=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="kick"):
+        PolishedILS(OrderScorer(score), kick="flip")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="accept"):
+        PolishedILS(OrderScorer(score), accept="any")  # type: ignore[arg-type]
+
+
+def test_ties_acceptance_moves_to_equal_score_networks(asia):
+    # Asia's local searches all reach the same score, so every kick but one ties and is accepted.
+    res = order_search(
+        BDeuScore(asia), list(range(asia.n_vars)), max_iter=8, random_state=0, polish="ges"
+    )
+    assert res.info["accepted"] == 7
+
+
+def test_strict_acceptance_never_moves_to_an_equal_score_network(asia):
+    ils = PolishedILS(OrderScorer(BDeuScore(asia)), random_state=0, accept="strict")
+    outs = _record_locals(ils)
+    kicks = _record_kicks(ils)
+    res = ils.run(list(range(asia.n_vars)), max_iterations=8)
+    best = _best_so_far(outs, strict=True)
+    assert res.dag is outs[best[-1]][1]
+    assert res.info["accepted"] == len(res.trace) - 1
+    assert all(dag is outs[best[k]][1] for k, (dag, _, _) in enumerate(kicks))
+
+
+def test_swaps_kick_transposes_the_best_order_without_a_topological_order(alarm_small, monkeypatch):
+    import causalbase.order.polished as polished
+
+    monkeypatch.setattr(polished, "random_topological", _forbidden)
+    n = alarm_small.n_vars
+    ils = PolishedILS(
+        OrderScorer(BDeuScore(alarm_small, prior="tetrad")), random_state=1, kick="swaps", n_swaps=2
+    )
+    outs = _record_locals(ils)
+    kicks = _record_kicks(ils)
+    ils.run(list(range(n)), max_iterations=5)
+    assert len(kicks) == 5
+    best = _best_so_far(outs)
+    for k, (dag, order, out) in enumerate(kicks):
+        assert dag is outs[best[k]][1] and order == list(outs[best[k]][0])
+        assert sorted(out) == list(range(n))
+        assert 0 < sum(a != b for a, b in zip(order, out, strict=True)) <= 4
+
+
+def test_topo_kick_draws_a_topological_order_of_the_best_network(alarm_small):
+    ils = PolishedILS(
+        OrderScorer(BDeuScore(alarm_small, prior="tetrad")), random_state=1, kick="topo"
+    )
+    outs = _record_locals(ils)
+    kicks = _record_kicks(ils)
+    ils.run(list(range(alarm_small.n_vars)), max_iterations=6)
+    best = _best_so_far(outs)
+    for k, (dag, _, out) in enumerate(kicks):
+        assert dag is outs[best[k]][1]
+        pos = {v: i for i, v in enumerate(out)}
+        assert sorted(out) == list(range(alarm_small.n_vars))
+        assert all(pos[u] < pos[v] for u, v in dag.edges())
+
+
+def test_polish_none_never_runs_ges_and_keeps_the_order_network(alarm_small, monkeypatch):
+    import causalbase.order.polished as polished
+
+    monkeypatch.setattr(polished, "ges", _forbidden)
+    monkeypatch.setattr(polished, "xges", _forbidden)
+    score = BDeuScore(alarm_small, prior="tetrad")
+    ils = PolishedILS(OrderScorer(score), random_state=0, polish="none")
+    outs = _record_locals(ils)
+    res = ils.run(list(range(alarm_small.n_vars)), max_iterations=3)
+    for order, dag, s in outs:
+        assert sorted(dag.edges()) == sorted(_dag(ils.scorer.score(order).parents).edges())
+        assert s == pytest.approx(ils.scorer.score(order).total, rel=1e-12)
+    assert abs(res.score - score.score_dag(res.dag)) < 1e-6
+    res = order_search(
+        score, list(range(alarm_small.n_vars)), polish="none", max_iter=3, random_state=0
+    )
+    assert abs(res.score - score.score_dag(res.dag)) < 1e-6

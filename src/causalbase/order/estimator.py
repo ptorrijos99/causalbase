@@ -43,7 +43,7 @@ class OrderSearch(ScoreEstimator):
     (or XGES) learns, or of `initial_graph` in :meth:`fit`, climbs over orders
     by insertion moves, scores each order by the best network consistent with
     it (a greedy climb per node, restarted `n_restarts` times), and ends each
-    local search with GES or XGES started from that network, so that arcs the
+    local search with XGES (or GES) started from that network, so that arcs the
     order forbids can still be added.
 
     Parameters
@@ -72,8 +72,9 @@ class OrderSearch(ScoreEstimator):
     n_restarts : int, default=2
         Extra greedy climbs per node, each without the first parent the
         previous climb chose (see :class:`~causalbase.order.OrderScorer`).
-    polish : {"ges", "xges"}, default="ges"
-        Search over equivalence classes that ends each local search.
+    polish : {"ges", "xges"}, default="xges"
+        Search over equivalence classes that ends each local search. XGES
+        reaches higher scores than GES on large networks, at a higher cost.
     n_pair_candidates : int, default=0
         When positive, each local search also tries adding pairs of parents
         drawn from this many best single candidates
@@ -136,7 +137,7 @@ class OrderSearch(ScoreEstimator):
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
         n_restarts: int = 2,
-        polish: Polish = "ges",
+        polish: Polish = "xges",
         n_pair_candidates: int = 0,
         init: Init = "ges",
         max_iter: int | None = None,

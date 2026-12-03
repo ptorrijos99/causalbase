@@ -82,6 +82,8 @@ class BGeScore(_GaussianScore):
     True
     """
 
+    score_equivalent = True
+
     def __init__(
         self,
         data: ContinuousDataset,

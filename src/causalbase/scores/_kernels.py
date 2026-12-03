@@ -225,8 +225,33 @@ def _likelihood(
     configuration of count ``c``, valid where `stamps` holds `tag`. Calls that
     share `q`, `r` and `ess` may share a positive `tag`, and only those. Column
     0, which no count uses, holds ``log Gamma`` of the two priors.
+
+    A negative `ess` asks for BDs (Scutari 2016) with equivalent sample size
+    ``-ess``: the prior is spread over the configurations seen in the data
+    instead of all ``q``. Its priors then change from family to family, so
+    nothing is cached.
     """
     mle = ess == 0.0
+    if ess < 0.0:
+        cells = seen_cell[:n_cell]
+        confs = seen_conf[:n_conf]
+        _sort(cells)  # increasing counts, so that the sum does not depend on how they were met
+        _sort(confs)
+        seen = 0
+        for c in confs:
+            seen += h_conf[c]
+        a_j = -ess / seen
+        a_jk = a_j / r
+        lg_aj = math.lgamma(a_j)
+        lg_ajk = math.lgamma(a_jk)
+        total = 0.0
+        for c in cells:
+            total += h_cell[c] * (math.lgamma(a_jk + c) - lg_ajk)
+            h_cell[c] = 0
+        for c in confs:
+            total -= h_conf[c] * (math.lgamma(a_j + c) - lg_aj)
+            h_conf[c] = 0
+        return total
     a_j = ess / q
     a_jk = ess / (q * r)
     if stamps[0, 0] != tag:

@@ -9,7 +9,9 @@ of an iterated local search: insertion to a local optimum over orders, then GES
 from the resulting network, and it accepts the polished network when it scores at
 least as well as the best. Its kicks start from the best network: half the time a
 random topological order of it, otherwise that order with ``n_swaps`` random
-transpositions. :class:`PolishedILS` is the implementation behind it.
+transpositions. :class:`PolishedILS` is the implementation behind it. For
+ablations, the kick, the acceptance rule and the polish can each be changed
+(``kick``, ``accept``, ``polish="none"``).
 """
 
 from __future__ import annotations
@@ -33,19 +35,40 @@ from causalbase.search import SearchResult, ges, xges
 if TYPE_CHECKING:
     from causalbase.scores import FamilyScore
 
-__all__ = ["Polish", "order_search"]
+__all__ = ["Accept", "Kick", "Polish", "order_search"]
 
-Polish = Literal["ges", "xges"]
-"""The searches over equivalence classes that can end a local search."""
+Polish = Literal["ges", "xges", "none"]
+"""The searches over equivalence classes that can end a local search ("none": no search)."""
+
+Kick = Literal["mixed", "topo", "swaps"]
+"""The perturbations of the best solution that start each iteration."""
+
+Accept = Literal["ties", "strict"]
+"""Whether a local search that ties with the best replaces it ("ties") or not ("strict")."""
+
+_POLISHES = ("ges", "xges", "none")
+_KICKS = ("mixed", "topo", "swaps")
+_ACCEPTS = ("ties", "strict")
+
+
+def _check_options(polish: str, kick: str, accept: str) -> None:
+    if polish not in _POLISHES:
+        raise ValueError(f"polish must be 'ges', 'xges' or 'none', got {polish!r}")
+    if kick not in _KICKS:
+        raise ValueError(f"kick must be 'mixed', 'topo' or 'swaps', got {kick!r}")
+    if accept not in _ACCEPTS:
+        raise ValueError(f"accept must be 'ties' or 'strict', got {accept!r}")
 
 
 def _polish(kind: Polish, score: FamilyScore, dag: DAG) -> DAG:
+    if kind == "none":
+        return dag
     if kind == "ges":
         return ges(score, initial_graph=dag).dag
     return xges(score, initial_graph=dag, extended=True).dag
 
 
-def ges_order(score: FamilyScore, kind: Polish = "ges") -> list[int]:
+def ges_order(score: FamilyScore, kind: Literal["ges", "xges"] = "ges") -> list[int]:
     """Return a topological order of the network GES (or XGES) learns with `score`."""
     search = ges if kind == "ges" else xges
     return [int(v) for v in search(score).dag.topological_order()]
@@ -104,9 +127,20 @@ class PolishedILS:
         :func:`~causalbase.order.pair_polish` over this many candidates (and
         GES again if it added anything), so families whose parents only help
         together are found. 0 turns it off.
-    polish : {"ges", "xges"}, default="ges"
+    polish : {"ges", "xges", "none"}, default="xges"
         Search in the space of equivalence classes that ends each local search,
-        started from the order's DAG.
+        started from the order's DAG. ``"none"`` runs none: the order's DAG is
+        the result of the local search.
+    kick : {"mixed", "topo", "swaps"}, default="mixed"
+        Perturbation that starts each iteration. ``"topo"``: a random
+        topological order of the best network. ``"swaps"``: `n_swaps` random
+        transpositions of the best order (the order whose local search gave the
+        best network), as FLOP kicks. ``"mixed"``: a random topological order of
+        the best network, half the time followed by `n_swaps` transpositions.
+    accept : {"ties", "strict"}, default="ties"
+        Whether a local search that scores as well as the best replaces it
+        (``"ties"``, so plateaus are crossed) or only one that scores better
+        (``"strict"``).
     """
 
     def __init__(
@@ -116,11 +150,14 @@ class PolishedILS:
         random_state: int | None = None,
         n_swaps: int | None = None,
         n_pair_candidates: int = 0,
-        polish: Polish = "ges",
+        polish: Polish = "xges",
+        kick: Kick = "mixed",
+        accept: Accept = "ties",
     ) -> None:
-        if polish not in ("ges", "xges"):
-            raise ValueError(f"polish must be 'ges' or 'xges', not {polish!r}")
+        _check_options(polish, kick, accept)
         self.polish: Polish = polish
+        self.kick_kind: Kick = kick
+        self.accept: Accept = accept
         self.scorer = scorer
         family = scorer.family_score
         self.data: DiscreteDataset | ContinuousDataset | None = getattr(family, "data", None)
@@ -143,7 +180,8 @@ class PolishedILS:
         engine = self._engine
         return float(sum(engine.local_score(v, sorted(dag.parents(v))) for v in range(self.n)))
 
-    def _local(self, order: Sequence[int], deadline: float | None) -> tuple[DAG, float]:
+    def _local(self, order: Sequence[int], deadline: float | None) -> tuple[list[int], DAG, float]:
+        """Return the local optimum's order, its (polished) network and that network's score."""
         order, _ = self.search.run(order, self.rng, deadline=deadline)
         ps = self.scorer.score(order).parents
         dag = DAG.from_edges(self.n, [(u, v) for v in range(self.n) for u in ps[v]])
@@ -152,16 +190,37 @@ class PolishedILS:
             dag, gain, _ = pair_polish(self._family, dag, self.n_pair_candidates)
             if gain > 1e-9:
                 dag = _polish(self.polish, self._view, dag)
-        return dag, self._score(dag)
+        return list(order), dag, self._score(dag)
 
-    def kick(self, dag: DAG) -> list[int]:
-        """Return a random topological order of ``dag``; half the time, ``n_swaps`` swaps of it."""
-        order = random_topological([sorted(dag.parents(v)) for v in range(self.n)], self.rng)
-        if self.rng.random() >= 0.5:
-            for _ in range(self.n_swaps):
-                i, j = self.rng.choice(self.n, 2, replace=False)
-                order[i], order[j] = order[j], order[i]
+    def _transpose(self, order: list[int]) -> list[int]:
+        for _ in range(self.n_swaps):
+            i, j = self.rng.choice(self.n, 2, replace=False)
+            order[i], order[j] = order[j], order[i]
         return order
+
+    def kick(self, dag: DAG, order: Sequence[int]) -> list[int]:
+        """Return the start of the next local search, perturbing the best network or order.
+
+        Parameters
+        ----------
+        dag : DAG
+            Best network so far.
+        order : sequence of int
+            Order whose local search gave `dag`; only the ``"swaps"`` kick uses it.
+
+        Returns
+        -------
+        list of int
+            ``"topo"``: a random topological order of `dag`. ``"swaps"``:
+            `order` with ``n_swaps`` random transpositions. ``"mixed"``: a
+            random topological order of `dag`, half the time transposed too.
+        """
+        if self.kick_kind == "swaps":
+            return self._transpose(list(order))
+        out = random_topological([sorted(dag.parents(v)) for v in range(self.n)], self.rng)
+        if self.kick_kind == "mixed" and self.rng.random() >= 0.5:
+            out = self._transpose(out)
+        return out
 
     def run(
         self,
@@ -178,19 +237,21 @@ class PolishedILS:
         """
         t0 = time.perf_counter()
         deadline = None if time_limit is None else t0 + time_limit
-        best, best_score = self._local(start, deadline)
+        best_order, best, best_score = self._local(start, deadline)
         trace = [(time.perf_counter() - t0, 0, best_score)]
         iterations = accepted = 0
+        # Ties are accepted down to 1e-9 below the best; strict acceptance needs 1e-9 above it.
+        margin = -1e-9 if self.accept == "ties" else 1e-9
         while (max_iterations is None or iterations < max_iterations) and (
             deadline is None or time.perf_counter() < deadline
         ):
-            cand, score = self._local(self.kick(best), deadline)
+            cand_order, cand, score = self._local(self.kick(best, best_order), deadline)
             iterations += 1
-            if score >= best_score - 1e-9:
+            if score >= best_score + margin:
                 accepted += 1
                 if score > best_score + 1e-9:
                     trace.append((time.perf_counter() - t0, iterations, score))
-                best, best_score = cand, score
+                best_order, best, best_score = cand_order, cand, score
         return SearchResult(best, best_score, iterations, trace, {"accepted": accepted})
 
 
@@ -198,24 +259,28 @@ def order_search(
     score: FamilyScore,
     initial_order: Sequence[int] | None = None,
     *,
-    polish: Polish = "ges",
+    polish: Polish = "xges",
     n_restarts: int = 2,
     n_pair_candidates: int = 0,
     n_swaps: int | None = None,
+    kick: Kick = "mixed",
+    accept: Accept = "ties",
     max_iter: int | None = None,
     time_limit: float | None = None,
     random_state: int | None = None,
     cache_mb: float | None = 2048,
 ) -> SearchResult:
-    """Learn a network by iterated local search over orders, each local search polished by GES.
+    """Learn a network by iterated local search over orders, each local search polished by XGES.
 
     A local search climbs over orders by insertion moves, scoring each order
     by the best network consistent with it (:class:`OrderScorer`, a greedy
-    climb per node), and ends with GES (or XGES) started from that network,
+    climb per node), and ends with XGES (or GES) started from that network,
     so that arcs the order forbids can still be added. Each iteration kicks
     the best network found so far (a random topological order of it, half the
     time with `n_swaps` random transpositions), runs a local search from
-    there, and keeps the result if it scores at least as well.
+    there, and keeps the result if it scores at least as well. `kick`,
+    `accept` and ``polish="none"`` change those steps for ablations; their
+    defaults give the search just described.
 
     Parameters
     ----------
@@ -227,8 +292,10 @@ def order_search(
         Order the first local search starts from. By default a topological
         order of the network GES learns on the same score, learned before the
         time limit starts.
-    polish : {"ges", "xges"}, default="ges"
-        Search over equivalence classes that ends each local search.
+    polish : {"ges", "xges", "none"}, default="xges"
+        Search over equivalence classes that ends each local search;
+        ``"none"`` runs none, so the network of a local search is the one its
+        order yields.
     n_restarts : int, default=2
         Extra greedy climbs per node in the order evaluator, each without the
         first parent the previous climb chose (see :class:`OrderScorer`).
@@ -238,6 +305,14 @@ def order_search(
         polishes again if that added any.
     n_swaps : int or None, default=None
         Transpositions of a kick; ``ceil(ln p)`` for ``p`` variables when None.
+    kick : {"mixed", "topo", "swaps"}, default="mixed"
+        ``"mixed"``: a random topological order of the best network, half the
+        time with `n_swaps` transpositions. ``"topo"``: the topological order
+        only. ``"swaps"``: `n_swaps` transpositions of the best order (the one
+        whose local search gave the best network), as FLOP kicks.
+    accept : {"ties", "strict"}, default="ties"
+        ``"ties"`` moves to a network that scores at least as well as the best;
+        ``"strict"`` only to one that scores better.
     max_iter : int or None, default=None
         Kicks, each followed by a local search, after the first local search.
     time_limit : float or None, default=None
@@ -255,7 +330,8 @@ def order_search(
     -------
     SearchResult
         ``n_iter`` counts the kicks; ``info["accepted"]`` those whose local
-        search scored at least as well as the best, which then moved there.
+        search was accepted (at least as good as the best, or better with
+        ``accept="strict"``), which then moved there.
 
     Raises
     ------
@@ -271,8 +347,7 @@ def order_search(
     >>> result.n_iter
     3
     """
-    if polish not in ("ges", "xges"):
-        raise ValueError(f"polish must be 'ges' or 'xges', got {polish!r}")
+    _check_options(polish, kick, accept)
     check_count("n_restarts", n_restarts)
     check_count("n_pair_candidates", n_pair_candidates)
     check_count("n_swaps", n_swaps, allow_none=True)
@@ -288,5 +363,7 @@ def order_search(
         n_swaps=n_swaps,
         n_pair_candidates=n_pair_candidates,
         polish=polish,
+        kick=kick,
+        accept=accept,
     )
     return search.run(start, time_limit=time_limit, max_iterations=max_iter)

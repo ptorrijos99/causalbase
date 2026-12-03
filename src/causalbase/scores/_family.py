@@ -70,6 +70,11 @@ class FamilyScore:
     once: give each thread its own. Several processes are fine, each with its own copy.
     """
 
+    #: Whether every DAG of a Markov equivalence class gets the same score. GES and
+    #: XGES then never come back to a graph they have left; otherwise they check for
+    #: it at every step. A new score is assumed not to be, which is always safe.
+    score_equivalent: bool = False
+
     def __init__(self, n_vars: int, expected_parents: float | None, *, n_jobs: int = 1) -> None:
         if expected_parents is not None and not expected_parents > 0:
             raise ValueError(f"expected_parents must be positive, got {expected_parents}")

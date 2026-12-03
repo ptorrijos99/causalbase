@@ -301,10 +301,24 @@ if HAVE_NUMBA:
         row_jk: int,
         table: np.ndarray,
     ) -> float:  # pragma: no cover - compiled
-        """:func:`_lik_at` when the distinct values of both histograms are already increasing."""
+        """:func:`_lik_at` when the distinct values of both histograms are already increasing.
+
+        Negative priors ask for BDs: ``-a_j`` and ``-a_jk`` are then the
+        equivalent sample size and its share per child value, both still to be
+        divided by the configurations seen in the data, and lgamma is not
+        memoised (the priors change from family to family).
+        """
+        hk, hj, vk, vj = hist[0], hist[1], hist[2], hist[3]
+        if a_j < 0.0:
+            seen = 0
+            for x in range(n_conf):
+                seen += hj[vj[x]]
+            a_j = -a_j / seen
+            a_jk = -a_jk / seen
+            row_j = -1
+            row_jk = -1
         lg_aj = _lg(table, row_j, a_j, 0)
         lg_ajk = _lg(table, row_jk, a_jk, 0)
-        hk, hj, vk, vj = hist[0], hist[1], hist[2], hist[3]
         lik = 0.0
         for x in range(n_cell):
             c = vk[x]
@@ -330,8 +344,8 @@ if HAVE_NUMBA:
         tag: int,
     ) -> float:  # pragma: no cover - compiled
         """:func:`_lik_at` for a family with ``qf`` configurations (a float, to avoid overflow)."""
-        a_j = ess / qf
-        a_jk = ess / (qf * r)
+        a_j = ess / qf if ess > 0.0 else ess
+        a_jk = ess / (qf * r) if ess > 0.0 else ess / r
         row_j = _lg_slot(keys, stamps, table, a_j, tag)
         row_jk = _lg_slot(keys, stamps, table, a_jk, tag)
         return _lik_at(hist, n_cell, n_conf, a_j, a_jk, row_j, row_jk, table)
@@ -557,8 +571,8 @@ if HAVE_NUMBA:
         row_jk = np.empty(m, dtype=np.int64)
         for j in range(m):
             q = qf * cards[cands[j]]
-            a_j[j] = ess / q
-            a_jk[j] = ess / (q * r)
+            a_j[j] = ess / q if ess > 0.0 else ess
+            a_jk[j] = ess / (q * r) if ess > 0.0 else ess / r
             row_j[j] = _lg_slot(keys, stamps, table, a_j[j], tag)
             row_jk[j] = _lg_slot(keys, stamps, table, a_jk[j], tag)
         out = np.empty(m)
@@ -874,8 +888,8 @@ if HAVE_NUMBA:
             _order(hist[2], n_cell, marks)
             _order(hist[3], n_conf, marks)
             q = qf * cards[c]
-            a_j = ess / q
-            a_jk = ess / (q * r)
+            a_j = ess / q if ess > 0.0 else ess
+            a_jk = ess / (q * r) if ess > 0.0 else ess / r
             row_j = _lg_slot(keys, stamps, table, a_j, tag)
             row_jk = _lg_slot(keys, stamps, table, a_jk, tag)
             s = _lik_sorted(hist, n_cell, n_conf, a_j, a_jk, row_j, row_jk, table) + prior
@@ -919,8 +933,8 @@ if HAVE_NUMBA:
         row_jk = np.empty(m, dtype=np.int64)
         for j in range(m):
             q = qf * cards[cands[j]]
-            a_j[j] = ess / q
-            a_jk[j] = ess / (q * r)
+            a_j[j] = ess / q if ess > 0.0 else ess
+            a_jk[j] = ess / (q * r) if ess > 0.0 else ess / r
             row_j[j] = _lg_slot(keys, stamps, table, a_j[j], tag)
             row_jk[j] = _lg_slot(keys, stamps, table, a_jk[j], tag)
         out = np.empty(m)
@@ -1025,6 +1039,7 @@ class CompiledBDeu:
         cache_bytes: int = 256 * 2**20,
         lanes_rows: int = 8,
         lgamma_rows: int = 2048,
+        sparse: bool = False,
     ) -> None:
         if kernel not in ("cells", "legacy"):
             raise ValueError(f"kernel must be 'cells' or 'legacy', not {kernel!r}")
@@ -1035,6 +1050,9 @@ class CompiledBDeu:
         self.data = data
         self.n_vars = data.n_vars
         self.ess = float(ess)
+        self.sparse = bool(sparse)
+        # What the kernels take: a negative equivalent sample size asks them for BDs.
+        self._kess = -self.ess if self.sparse else self.ess
         self.prior: Prior = prior
         self.expected_parents = None if expected_parents is None else float(expected_parents)
         if prior == "bernoulli" and self.expected_parents is not None:
@@ -1047,9 +1065,11 @@ class CompiledBDeu:
         self.n_families = 0  # families scored so far, single or batched
         if not HAVE_NUMBA:  # pragma: no cover
             self._fallback: BDeuScore | TetradBDeuReference = (
-                TetradBDeuReference(data, ess, self.expected_parents or 0.0)
+                TetradBDeuReference(data, ess, self.expected_parents or 0.0, sparse=sparse)
                 if prior == "tetrad"
-                else BDeuScore(data, ess=ess, expected_parents=self.expected_parents)
+                else BDeuScore(
+                    data, ess=ess, expected_parents=self.expected_parents, sparse=sparse
+                )
             )
             return
         n = data.n_rows
@@ -1170,7 +1190,7 @@ class CompiledBDeu:
                         bits,
                         qf,
                         cands,
-                        self.ess,
+                        self._kess,
                         prior,
                         self._popcount_cells,
                         self._lanes_rows,
@@ -1193,7 +1213,7 @@ class CompiledBDeu:
                 bits,
                 qf,
                 cands,
-                self.ess,
+                self._kess,
                 prior,
                 self._popcount_cells,
                 self._lanes_rows,
@@ -1222,7 +1242,7 @@ class CompiledBDeu:
                     bits,
                     qf,
                     cands,
-                    self.ess,
+                    self._kess,
                     prior,
                     self._popcount_cells,
                     self._dense_cells,
@@ -1248,7 +1268,7 @@ class CompiledBDeu:
             bits,
             qf,
             cands,
-            self.ess,
+            self._kess,
             prior,
             self._popcount_cells,
             self._dense_cells,
@@ -1279,7 +1299,7 @@ class CompiledBDeu:
             self._cards,
             int(node),
             np.asarray(par, dtype=np.int64),
-            self.ess,
+            self._kess,
             self._prior_term(len(par)),
             self._hist,
             self._lg_keys,
