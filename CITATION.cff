@@ -16,8 +16,8 @@ authors:
     given-names: José M.
     affiliation: "Universidad de Castilla-La Mancha"
     orcid: "https://orcid.org/0000-0002-9164-5191"
-version: "0.2.0"
-date-released: "2026-11-27"
+version: "0.3.0"
+date-released: "2026-12-03"
 doi: "10.5281/zenodo.24594415"
 identifiers:
   - type: doi
@@ -28,7 +28,7 @@ url: "https://ptorrijos99.github.io/causalbase/"
 license: MIT
 abstract: >-
   causalbase learns the structure of Bayesian networks from data. Every search
-  takes every score: BDeu or BIC on categorical data, the Gaussian BIC or BGe
+  takes every score: BDeu, BDs or BIC on categorical data, the Gaussian BIC or BGe
   on continuous data. The searches are greedy equivalence search (GES) and
   XGES, iterated local search over variable orders, FLOP, hill climbing and
   tabu search over DAGs, and exact search by dynamic programming or integer

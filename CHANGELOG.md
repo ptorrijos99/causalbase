@@ -2,7 +2,9 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
-## Unreleased
+## 0.3.0 (2026-12-03)
+
+The order searches end each local search with XGES by default, as the published ILS-GES does, so their results change; BDs joins the discrete scores, and GES and XGES stop on scores that are not score-equivalent.
 
 ### Changed
 
