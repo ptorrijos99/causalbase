@@ -106,6 +106,15 @@ def marginal_sources(score: Score, n: int) -> list[frozenset[int]]:
     return [frozenset(s) for s in found]
 
 
+def check_cycles(score: Score) -> bool:
+    """Whether a search with `score` must watch for graphs it comes back to.
+
+    Only a score that is not score-equivalent can bring it back; one that does not say
+    is watched.
+    """
+    return not getattr(score, "score_equivalent", False)
+
+
 def _climb(
     pdag: PDAG,
     kinds: Sequence[_Kind],
@@ -113,6 +122,7 @@ def _climb(
     changed: Iterable[int] | None = None,
     exhaustive: bool = True,
     in_place: bool = False,
+    check_cycles: bool = True,
 ) -> tuple[PDAG, float, int]:
     """Apply the best operator of the first kind that has one, until none improves.
 
@@ -124,6 +134,8 @@ def _climb(
     each step the children upstream of the edit for the kinds that use paths,
     and stops when the cache runs dry. Either way it stops at a local optimum
     of the operators it climbs with. With `in_place` it edits `pdag` itself.
+    With `check_cycles` it stops when it comes back to a graph it has left, which
+    only a score that is not score-equivalent can make it do.
     """
     current = pdag if in_place else pdag.copy()
     n = current.num_nodes
@@ -206,6 +218,11 @@ def _climb(
     rescore(changed)
     gain = 0.0
     steps = 0
+    # The claimed gain up to each graph visited. With a score-equivalent score every
+    # step raises the score of the class, so no graph comes back; with one that is not,
+    # a step may claim a gain the class does not have, and the climb stops when it
+    # returns to a graph it has left (with the gain it had claimed on reaching it).
+    seen = {hash(current): gain} if check_cycles else None
     while True:
         step = next_step()
         if step is None:
@@ -223,6 +240,11 @@ def _climb(
         # edited and those the completion changed. A node edited and then restored is
         # re-scored for nothing, which leaves its cached operators as they were.
         rescore({x, y, *subset, *current._complete_in_place().ravel().tolist()})
+        if seen is not None:
+            key = hash(current)
+            if key in seen:
+                return current, seen[key], steps
+            seen[key] = gain
 
 
 def _upstream(pdag: PDAG, nodes: set[int]) -> set[int]:
@@ -279,7 +301,7 @@ def forward_phase(
         knowledge.may_add if knowledge else None,
         uses_paths=True,
     )
-    cpdag, _, steps = _climb(pdag, [kind])
+    cpdag, _, steps = _climb(pdag, [kind], check_cycles=check_cycles(score))
     return cpdag, steps
 
 
@@ -313,7 +335,7 @@ def backward_phase(
         sources_of(candidates, pdag.num_nodes),
         knowledge.may_remove if knowledge else None,
     )
-    cpdag, _, steps = _climb(pdag, [kind])
+    cpdag, _, steps = _climb(pdag, [kind], check_cycles=check_cycles(score))
     return cpdag, steps
 
 
@@ -372,4 +394,7 @@ def xges0(
             uses_paths=True,
         ),
     ]
-    return _climb(pdag, kinds, changed=changed, exhaustive=exhaustive, in_place=in_place)
+    return _climb(
+        pdag, kinds, changed=changed, exhaustive=exhaustive, in_place=in_place,
+        check_cycles=check_cycles(score),
+    )  # fmt: skip

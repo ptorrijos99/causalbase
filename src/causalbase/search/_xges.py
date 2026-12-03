@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from causalbase.search import _operators as ops
-from causalbase.search._engine import marginal_sources, xges0
+from causalbase.search._engine import check_cycles, marginal_sources, xges0
 from causalbase.search._ges import _check_limit, _check_score, _start, value
 from causalbase.search._result import SearchResult
 
@@ -125,6 +125,9 @@ def xges(
     rounds = 0
     if extended:
         scale = max(abs(value(score, cpdag)), 1.0)
+        # As in the climb, a score that is not score-equivalent can bring the rounds back
+        # to a graph they started from; they stop then (never with a score-equivalent one).
+        seen = {hash(cpdag)} if check_cycles(score) else None
         while True:
             cpdag = _force_deletions(score, cpdag, run, knowledge, ops._REL_TOL * scale)
             rounds += 1
@@ -134,9 +137,11 @@ def xges(
                 trace.append((time.perf_counter() - t0, steps, best))
             # The bars may hold back an improving Insert or Reverse; free them and see.
             free, gain = run(cpdag, frozenset(), set(), True, False)
-            if gain <= ops._REL_TOL * scale:
+            if gain <= ops._REL_TOL * scale or (seen is not None and hash(free) in seen):
                 break
             cpdag = free
+            if seen is not None:
+                seen.add(hash(cpdag))
     dag = cpdag.to_dag()
     return SearchResult(dag, value(original, dag), steps, trace, {"rounds": rounds})
 
@@ -155,6 +160,8 @@ def _force_deletions(
     """
     n = cpdag.num_nodes
     banned: frozenset[tuple[int, int]] = frozenset()
+    # Graphs accepted, to stop if one comes back (see `xges`).
+    seen = {hash(cpdag)} if check_cycles(score) else None
     accepted = True
     while accepted:
         accepted = False
@@ -179,5 +186,10 @@ def _force_deletions(
             banned = tried
             # Nothing cached to start from: the climb re-scores every child once and goes on.
             cpdag, _ = run(result, banned, set(), True, True)
+            if seen is not None:
+                key = hash(cpdag)
+                if key in seen:
+                    return cpdag
+                seen.add(key)
             accepted = True
     return cpdag

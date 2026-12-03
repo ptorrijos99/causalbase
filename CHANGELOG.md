@@ -2,6 +2,21 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
+## Unreleased
+
+### Changed
+
+- `OrderSearch`, `order_search` and `PolishedILS` end each local search with XGES by default (`polish="xges"`), as the published ILS-GES does; `polish="ges"` gives the previous behaviour, cheaper but with lower scores on large networks.
+
+### Added
+
+- `order_search` and `PolishedILS` take `kick` (`"mixed"`, `"topo"` or `"swaps"`), `accept` (`"ties"` or `"strict"`) and `polish="none"`, to change each step of the search for ablations; the defaults give the published search.
+- `BDeuScore(..., sparse=True)` (and `TetradBDeuReference(..., sparse=True)`) is the BDs score of Scutari (2016): the equivalent sample size is spread over the parent configurations that appear in the data only. With every configuration observed it equals BDeu; BDeu itself is unchanged.
+
+### Fixed
+
+- GES and XGES no longer run for ever with a score that is not score-equivalent, such as BDs: a step may then claim a gain that the equivalence class does not have, and the climb, or XGES's rounds of forced deletions, could come back to a graph they had left. They now stop when a graph repeats. The check runs only for scores whose new attribute `score_equivalent` is false: BDs, and by default any score written on `FamilyScore`; BDeu, BIC, Gaussian BIC and BGe set it, so their searches skip it and give the same results as before.
+
 ## 0.2.0 (2026-11-27)
 
 Every search takes every score, every score runs on compiled kernels, and the six estimators and their functions share one interface, which breaks the API of 0.1.0 as listed below. BGe is new, and RCD and the other cumulant methods for linear non-Gaussian models move here from fedcausal.

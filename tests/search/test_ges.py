@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from itertools import combinations
 
 import numpy as np
@@ -391,3 +392,59 @@ def test_every_operator_offered_changes_the_score_by_what_it_claims() -> None:
                     assert _value(score, after) - before == pytest.approx(delta, rel=1e-6, abs=1e-6)
                     offered[kind] += 1
     assert min(offered.values()) > 0
+
+
+class _NotEquivalentScore:
+    """Fixed pseudo-random local scores, so Markov equivalent DAGs need not score the same.
+
+    It stops the test with ``RuntimeError`` after `limit` local scores, far more than a
+    search over four variables needs, so a search that never ends fails instead of hanging.
+    """
+
+    def __init__(self, n_vars: int, seed: int, limit: int = 200_000) -> None:
+        self.n_vars, self.seed, self.calls, self.limit = n_vars, seed, 0, limit
+
+    def local_score(self, node: int, parents) -> float:
+        self.calls += 1
+        if self.calls > self.limit:
+            raise RuntimeError("the search does not stop")
+        key = f"{self.seed}:{node}:{sorted(int(p) for p in parents)}".encode()
+        u = int.from_bytes(hashlib.blake2b(key, digest_size=8).digest(), "little") / 2**64
+        return 3.0 * u - 0.4 * len(parents)
+
+    def local_scores_with(self, node: int, parents, extra):
+        return [self.local_score(node, set(parents) | {int(x)}) for x in extra]
+
+
+# Four variables: the climb comes back to a graph; five: XGES's rounds of forced deletions do.
+@pytest.mark.parametrize(
+    ("n_vars", "seed"), [(4, 0), (4, 1), (4, 2), (4, 3), (4, 5), (5, 36), (5, 38), (5, 172)]
+)
+def test_the_searches_stop_with_a_score_that_is_not_score_equivalent(n_vars: int, seed: int) -> None:
+    """A step may then claim a gain the class does not have, and the search come back to a
+    graph it has left; it stops there instead of going round for ever."""
+    for search in (ges, lambda s: xges(s, extended=False), xges):
+        result = search(_NotEquivalentScore(n_vars, seed, limit=1_000_000))
+        assert result.dag.num_nodes == n_vars
+
+
+def test_the_cycle_check_runs_only_for_scores_that_are_not_score_equivalent(monkeypatch) -> None:
+    """BDeu, BIC and the Gaussian scores give the same score to every DAG of a class, so the
+    searches skip the check (and its hashing); BDs and scores the library does not know keep it."""
+    data = load_asia().data
+    hashed = []
+
+    def counting_hash(self):
+        hashed.append(1)
+        return id(self)
+
+    monkeypatch.setattr(PDAG, "__hash__", counting_hash)
+    for score in (BDeuScore(data), make_score("bic", data)):
+        assert score.score_equivalent
+        ges(score)
+        xges(score)
+    assert not hashed
+    bds = BDeuScore(data, sparse=True)
+    assert not bds.score_equivalent
+    xges(bds)
+    assert hashed
