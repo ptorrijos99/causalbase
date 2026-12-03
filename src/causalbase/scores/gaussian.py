@@ -156,6 +156,8 @@ class GaussianBICScore(_GaussianScore):
     computes; use one score per thread.
     """
 
+    score_equivalent = True
+
     def __init__(
         self,
         data: ContinuousDataset,
