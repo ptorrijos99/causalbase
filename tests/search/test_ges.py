@@ -420,7 +420,9 @@ class _NotEquivalentScore:
 @pytest.mark.parametrize(
     ("n_vars", "seed"), [(4, 0), (4, 1), (4, 2), (4, 3), (4, 5), (5, 36), (5, 38), (5, 172)]
 )
-def test_the_searches_stop_with_a_score_that_is_not_score_equivalent(n_vars: int, seed: int) -> None:
+def test_the_searches_stop_with_a_score_that_is_not_score_equivalent(
+    n_vars: int, seed: int
+) -> None:
     """A step may then claim a gain the class does not have, and the search come back to a
     graph it has left; it stops there instead of going round for ever."""
     for search in (ges, lambda s: xges(s, extended=False), xges):

@@ -1,4 +1,4 @@
-"""BDs (``BDeuScore(sparse=True)``): the imaginary sample spread over the parent configurations seen."""
+"""BDs (``BDeuScore(sparse=True)``): the imaginary sample spread over the configurations seen."""
 
 from __future__ import annotations
 
@@ -20,17 +20,21 @@ def _data(n_rows: int = 400, seed: int = 0) -> DiscreteDataset:
     cards = [2, 3, 4, 3, 2]
     v = np.column_stack([rng.integers(0, c, n_rows) for c in cards])
     v[:, 2] = (v[:, 0] + v[:, 1]) % 4
-    return DiscreteDataset(v, cards, [f"X{i}" for i in range(5)], [[str(k) for k in range(c)] for c in cards])
+    return DiscreteDataset(
+        v, cards, [f"X{i}" for i in range(5)], [[str(k) for k in range(c)] for c in cards]
+    )
 
 
-def _reference(data: DiscreteDataset, node: int, parents: tuple[int, ...], ess: float, sparse: bool) -> float:
+def _reference(
+    data: DiscreteDataset, node: int, parents: tuple[int, ...], ess: float, sparse: bool
+) -> float:
     """BDeu or BDs of a family by plain counting."""
     v = np.asarray(data.values)
     r = int(data.cardinalities[node])
     q = int(np.prod([data.cardinalities[p] for p in parents])) if parents else 1
     keys = [tuple(row) for row in v[:, list(parents)]] if parents else [()] * len(v)
     counts: dict[tuple, np.ndarray] = {}
-    for k, x in zip(keys, v[:, node]):
+    for k, x in zip(keys, v[:, node], strict=True):
         counts.setdefault(k, np.zeros(r, dtype=int))[x] += 1
     q_eff = len(counts) if sparse else q
     a_j, a_jk = ess / q_eff, ess / (q_eff * r)
@@ -41,7 +45,12 @@ def _reference(data: DiscreteDataset, node: int, parents: tuple[int, ...], ess: 
     return total
 
 
-FAMILIES = [(n, ps) for n in range(5) for k in range(4) for ps in combinations([i for i in range(5) if i != n], k)]
+FAMILIES = [
+    (n, ps)
+    for n in range(5)
+    for k in range(4)
+    for ps in combinations([i for i in range(5) if i != n], k)
+]
 
 
 @pytest.mark.parametrize("ess", [1.0, 10.0])
@@ -59,7 +68,9 @@ def test_compiled_engine_matches_kernel() -> None:
     score = BDeuScore(data, ess=1.0, expected_parents=1.0, sparse=True)
     engine = score._engine()
     for node, ps in FAMILIES:
-        assert engine.local_score(node, ps) == pytest.approx(score.local_score(node, ps), rel=1e-12, abs=1e-9)
+        assert engine.local_score(node, ps) == pytest.approx(
+            score.local_score(node, ps), rel=1e-12, abs=1e-9
+        )
 
 
 def test_extensions_match_single_families() -> None:
@@ -71,7 +82,10 @@ def test_extensions_match_single_families() -> None:
             for ps in combinations([i for i in range(5) if i != node], k):
                 extra = np.array([x for x in range(5) if x != node and x not in ps], dtype=np.int64)
                 batch = score.compute_extensions(node, np.array(ps, dtype=np.int64), extra)
-                single = [score.compute_family(node, np.array(sorted(ps + (int(x),)), dtype=np.int64)) for x in extra]
+                single = [
+                    score.compute_family(node, np.array(sorted(ps + (int(x),)), dtype=np.int64))
+                    for x in extra
+                ]
                 assert np.array_equal(batch, single)
                 comp = engine.local_scores_add(node, sorted(ps), extra)
                 assert np.allclose(comp, single, rtol=1e-12, atol=1e-9)

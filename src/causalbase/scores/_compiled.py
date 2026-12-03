@@ -1067,9 +1067,7 @@ class CompiledBDeu:
             self._fallback: BDeuScore | TetradBDeuReference = (
                 TetradBDeuReference(data, ess, self.expected_parents or 0.0, sparse=sparse)
                 if prior == "tetrad"
-                else BDeuScore(
-                    data, ess=ess, expected_parents=self.expected_parents, sparse=sparse
-                )
+                else BDeuScore(data, ess=ess, expected_parents=self.expected_parents, sparse=sparse)
             )
             return
         n = data.n_rows
