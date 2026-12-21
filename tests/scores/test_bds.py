@@ -116,3 +116,34 @@ def test_tetrad_prior() -> None:
         assert score.local_score(node, ps) == pytest.approx(ref.local_score(node, ps), rel=1e-12)
     assert ref.bdeu.sparse and not plain.bdeu.sparse
     assert score._search_view().sparse
+
+
+def test_the_estimators_take_bds_by_name() -> None:
+    """``criterion="bds"`` is BDeu with ``sparse=True``, with either structure prior."""
+    from causalbase import GES, XGES
+    from causalbase.scores import SCORE_NAMES, make_score
+
+    data = _data()
+    assert "bds" in SCORE_NAMES
+    for prior in ("bernoulli", "tetrad"):
+        score = make_score("bds", data, ess=2.0, expected_parents=1.5, prior=prior)
+        same = BDeuScore(data, ess=2.0, expected_parents=1.5, prior=prior, sparse=True)
+        assert isinstance(score, BDeuScore) and score.sparse and score.prior == prior
+        for cls in (GES, XGES):
+            model = cls("bds", ess=2.0, expected_parents=1.5, prior=prior).fit(data)
+            assert model.score_ == pytest.approx(same.score_dag(model.dag_), rel=1e-12)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_the_exact_search_finds_the_best_dag_under_bds(seed: int) -> None:
+    """The counting kernels of the dynamic programming score BDs as the engine does."""
+    from _problems import best_dag_score, random_discrete
+    from causalbase.exact import exact_search
+
+    data = random_discrete(5, 150, seed)
+    score = BDeuScore(data, expected_parents=1.0, sparse=True)
+    best = best_dag_score(score)
+    for prune in (True, False):
+        result = exact_search(score, prune=prune)
+        assert result.score == pytest.approx(best, rel=1e-12)
+        assert score.score_dag(result.dag) == pytest.approx(best, rel=1e-12)

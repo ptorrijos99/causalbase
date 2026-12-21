@@ -33,9 +33,12 @@ class GES(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu or BIC over categorical data, or the BIC or BGe of a
-        linear Gaussian model over continuous data.
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
+        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+        spreads BDeu's equivalent sample size over the parent configurations
+        seen in the data only; it is not score-equivalent (see
+        :class:`~causalbase.scores.BDeuScore`).
     ess : float, default=1.0
         Equivalent sample size: of the BDeu prior, or of BGe's prior on the
         mean. Also the prior of the parameters behind :meth:`score` on
@@ -45,7 +48,7 @@ class GES(ScoreEstimator):
         :class:`~causalbase.scores.FamilyScore`. ``None`` is a uniform prior.
     prior : {"bernoulli", "tetrad"}, default="bernoulli"
         The structure prior: the Bernoulli prior of
-        :class:`~causalbase.scores.FamilyScore`, or, for BDeu only, Tetrad
+        :class:`~causalbase.scores.FamilyScore`, or, for BDeu and BDs only, Tetrad
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
@@ -162,9 +165,12 @@ class XGES(GES):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu or BIC over categorical data, or the BIC or BGe of a
-        linear Gaussian model over continuous data.
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
+        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+        spreads BDeu's equivalent sample size over the parent configurations
+        seen in the data only; it is not score-equivalent (see
+        :class:`~causalbase.scores.BDeuScore`).
     ess : float, default=1.0
         Equivalent sample size: of the BDeu prior, or of BGe's prior on the
         mean. Also the prior of the parameters behind :meth:`score` on
@@ -174,7 +180,7 @@ class XGES(GES):
         :class:`~causalbase.scores.FamilyScore`. ``None`` is a uniform prior.
     prior : {"bernoulli", "tetrad"}, default="bernoulli"
         The structure prior: the Bernoulli prior of
-        :class:`~causalbase.scores.FamilyScore`, or, for BDeu only, Tetrad
+        :class:`~causalbase.scores.FamilyScore`, or, for BDeu and BDs only, Tetrad
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
@@ -278,9 +284,12 @@ class HillClimbing(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu or BIC over categorical data, or the BIC or BGe of a
-        linear Gaussian model over continuous data.
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
+        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+        spreads BDeu's equivalent sample size over the parent configurations
+        seen in the data only; it is not score-equivalent (see
+        :class:`~causalbase.scores.BDeuScore`).
     ess : float, default=1.0
         Equivalent sample size: of the BDeu prior, or of BGe's prior on the
         mean. Also the prior of the parameters behind :meth:`score` on
@@ -290,7 +299,7 @@ class HillClimbing(ScoreEstimator):
         :class:`~causalbase.scores.FamilyScore`. ``None`` is a uniform prior.
     prior : {"bernoulli", "tetrad"}, default="bernoulli"
         The structure prior: the Bernoulli prior of
-        :class:`~causalbase.scores.FamilyScore`, or, for BDeu only, Tetrad
+        :class:`~causalbase.scores.FamilyScore`, or, for BDeu and BDs only, Tetrad
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0

@@ -2,6 +2,16 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
+## Unreleased
+
+### Added
+
+- `criterion="bds"` in every estimator and in `make_score`, for `BDeuScore(sparse=True)`, with either structure prior.
+
+### Fixed
+
+- `ExactSearch` and `exact_search` scored BDs as BDeu in their counting kernels, so with `BDeuScore(sparse=True)` they could return a network that was not the best under BDs. They now score it as the searches do.
+
 ## 0.3.0 (2026-12-03)
 
 The order searches end each local search with XGES by default, as the published ILS-GES does, so their results change; BDs joins the discrete scores, and GES and XGES stop on scores that are not score-equivalent.

@@ -161,15 +161,16 @@ def _fast(cls, criterion):
 
 
 @pytest.mark.parametrize("cls", ESTIMATORS)
-@pytest.mark.parametrize("criterion", ["bic", "gaussian_bic", "bge"])
+@pytest.mark.parametrize("criterion", ["bic", "bds", "gaussian_bic", "bge"])
 def test_the_estimators_take_every_criterion(cls, criterion):
-    data = random_discrete(6, 400, 2) if criterion == "bic" else random_gaussian(6, 400, 2)
+    discrete = criterion in ("bic", "bds")
+    data = random_discrete(6, 400, 2) if discrete else random_gaussian(6, 400, 2)
     model = _fast(cls, criterion).set_params(expected_parents=1.5, penalty_discount=1.5)
     model.fit(data)
     score = make_score(criterion, data, expected_parents=1.5, penalty_discount=1.5)
     assert model.score_ == pytest.approx(score.score_dag(model.dag_), rel=1e-12)
     assert model.trace_[-1][2] == pytest.approx(model.score_, rel=1e-9)
-    frame = data.to_pandas() if criterion == "bic" else data.values
+    frame = data.to_pandas() if discrete else data.values
     assert np.isfinite(model.score(frame[:100]))
 
 

@@ -125,7 +125,9 @@ def _score(
     engine's ``_lik_at``: cell counts then configuration counts, each over its
     distinct values in increasing order, with the same memoised ``lgamma``.
     ``kind`` 1 is the BIC, ``sum n_jk log n_jk - sum n_j log n_j`` over the
-    same histograms less ``per`` per free parameter.
+    same histograms less ``per`` per free parameter. A negative ``ess`` asks
+    for BDs, as in the engine: configurations absent from the data are left
+    out, and ``-ess`` is spread over the others.
     """
     hk, hj, vk, vj = hist[0], hist[1], hist[2], hist[3]
     n_cell = 0
@@ -143,6 +145,8 @@ def _score(
                     n_cell += 1
                 hk[c] += 1
                 cell[y] = 0
+        if t == 0 and ess < 0.0:
+            continue
         if hj[t] == 0:
             vj[n_conf] = t
             n_conf += 1
@@ -161,16 +165,16 @@ def _score(
             hj[t] = 0
         s = lik - per * qf * (r - 1) + prior
         return (s if math.isfinite(s) else np.nan), K
-    a_j = ess / qf
-    a_jk = ess / (qf * r)
+    a_j = ess / qf if ess > 0.0 else ess
+    a_jk = ess / (qf * r) if ess > 0.0 else ess / r
     lik = _lik_at(
         hist,
         n_cell,
         n_conf,
         a_j,
         a_jk,
-        _lg_row(keys, n_keys, a_j),
-        _lg_row(keys, n_keys, a_jk),
+        _lg_row(keys, n_keys, a_j) if ess > 0.0 else -1,
+        _lg_row(keys, n_keys, a_jk) if ess > 0.0 else -1,
         table,
     )
     s = lik + prior
@@ -378,11 +382,12 @@ class _Counted(NamedTuple):
 def counted(score: Any, m: int) -> _Counted | None:
     """Return how the counting kernels score `score`, or None if they cannot.
 
-    They take BDeu (through its engine) and the discrete BIC, on fewer than
+    They take BDeu and BDs (through the engine) and the discrete BIC, on fewer than
     32768 rows (counts are int16) and at most 255 levels per variable.
     """
     if isinstance(score, CompiledBDeu):
-        found = _Counted(score.data, 0, score.ess, 0.0, _priors(score, m))
+        # A negative equivalent sample size is BDs, as in the engine's kernels.
+        found = _Counted(score.data, 0, score._kess, 0.0, _priors(score, m))
     elif isinstance(score, BICScore):
         priors = np.arange(m + 2) * score._log_odds
         found = _Counted(score.data, 1, 0.0, score._per_parameter, priors)

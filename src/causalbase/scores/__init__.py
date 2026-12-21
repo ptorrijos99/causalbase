@@ -30,10 +30,10 @@ __all__ = [
     "make_score",
 ]
 
-ScoreName = Literal["bdeu", "bic", "gaussian_bic", "bge"]
-"""The scores the estimators take by name: two discrete, two continuous."""
+ScoreName = Literal["bdeu", "bds", "bic", "gaussian_bic", "bge"]
+"""The scores the estimators take by name: three discrete, two continuous."""
 
-SCORE_NAMES: tuple[ScoreName, ...] = ("bdeu", "bic", "gaussian_bic", "bge")
+SCORE_NAMES: tuple[ScoreName, ...] = ("bdeu", "bds", "bic", "gaussian_bic", "bge")
 
 CONTINUOUS_SCORES: tuple[ScoreName, ...] = ("gaussian_bic", "bge")
 """The scores among :data:`SCORE_NAMES` that take a ``ContinuousDataset``."""
@@ -57,8 +57,9 @@ def make_score(
 
     Parameters
     ----------
-    name : {"bdeu", "bic", "gaussian_bic", "bge"}
-        :class:`BDeuScore` and :class:`BICScore` take a ``DiscreteDataset``,
+    name : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}
+        :class:`BDeuScore` (``"bds"`` is ``BDeuScore(sparse=True)``) and
+        :class:`BICScore` take a ``DiscreteDataset``,
         :class:`GaussianBICScore` and :class:`BGeScore` a ``ContinuousDataset``.
     data : DiscreteDataset or ContinuousDataset
         The data to score against.
@@ -68,7 +69,7 @@ def make_score(
     expected_parents : float or None, default=1.0
         Structure prior, for every score; see :class:`FamilyScore`.
     prior : {"bernoulli", "tetrad"}, default="bernoulli"
-        Which structure prior; ``"tetrad"`` (Tetrad 7.6.5's) for BDeu only,
+        Which structure prior; ``"tetrad"`` (Tetrad 7.6.5's) for BDeu and BDs only,
         see :class:`BDeuScore`.
     penalty_discount : float, default=1.0
         Multiplier of the penalty of the two BIC scores.
@@ -80,7 +81,7 @@ def make_score(
     Raises
     ------
     ValueError
-        If `name` is not one of the four, `prior` is unknown or not one of
+        If `name` is not one of the five, `prior` is unknown or not one of
         the score's, or a parameter is out of the score's range.
     TypeError
         If `data` is not the kind of dataset the score takes.
@@ -91,8 +92,10 @@ def make_score(
         raise ValueError(f"score must be one of {SCORE_NAMES}, got {name!r}")
     if prior not in PRIORS:
         raise ValueError(f"prior must be one of {PRIORS}, got {prior!r}")
-    if prior != "bernoulli" and name != "bdeu":
-        raise ValueError(f"prior={prior!r} is a prior of the 'bdeu' score only, not {name!r}")
+    if prior != "bernoulli" and name not in ("bdeu", "bds"):
+        raise ValueError(
+            f"prior={prior!r} is a prior of the 'bdeu' and 'bds' scores only, not {name!r}"
+        )
     wanted = ContinuousDataset if name in CONTINUOUS_SCORES else DiscreteDataset
     if not isinstance(data, wanted):
         raise TypeError(f"the {name!r} score takes a {wanted.__name__}, got {type(data).__name__}")
@@ -111,9 +114,14 @@ def make_score(
             expected_parents=expected_parents,
             n_jobs=n_jobs,
         )
-    if name == "bdeu":
+    if name in ("bdeu", "bds"):
         return BDeuScore(
-            data, ess=ess, expected_parents=expected_parents, prior=prior, n_jobs=n_jobs
+            data,
+            ess=ess,
+            expected_parents=expected_parents,
+            prior=prior,
+            sparse=name == "bds",
+            n_jobs=n_jobs,
         )
     return BICScore(
         data, penalty_discount=penalty_discount, expected_parents=expected_parents, n_jobs=n_jobs
