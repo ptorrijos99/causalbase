@@ -8,6 +8,7 @@ from causalbase.metrics.independence import (
     minimal_imap,
     smallest_fusion,
 )
+from causalbase.metrics.intervention import sid
 from causalbase.metrics.record import graph_record
 from causalbase.metrics.structural import (
     EdgeComparison,
@@ -33,6 +34,7 @@ __all__ = [
     "minimal_imap",
     "shd",
     "shd_skeleton",
+    "sid",
     "smallest_fusion",
     "smhd",
     "smhd_graphs",

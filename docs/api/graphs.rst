@@ -39,6 +39,7 @@ Metrics
    metrics.shd_skeleton
    metrics.smhd
    metrics.smhd_graphs
+   metrics.sid
    metrics.fsim
    metrics.smallest_fusion
    metrics.fusion
