@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from causalbase._score_estimator import Init, ScoreEstimator, initial_order
 from causalbase._validation import check_count, check_positive, check_time_limit
@@ -239,6 +239,10 @@ class FLOP(ScoreEstimator):
         Memory budget of the search's caches, in MiB; None leaves them
         unbounded. The result does not depend on it, a tight budget only
         slows the search down.
+    polish : {"none", "xges"}, default="none"
+        ``"xges"`` ends every local search with XGES from its network, as
+        :class:`OrderSearch` does, and keeps the polished networks;
+        ``"none"`` is FLOP as published. See :func:`~causalbase.order.flop`.
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
         The result does not depend on it.
@@ -287,6 +291,7 @@ class FLOP(ScoreEstimator):
         time_limit: float | None = 60.0,
         random_state: int | None = None,
         cache_mb: float | None = 2048,
+        polish: Literal["none", "xges"] = "none",
         n_jobs: int = 1,
     ) -> None:
         self.criterion = criterion
@@ -300,6 +305,7 @@ class FLOP(ScoreEstimator):
         self.time_limit = time_limit
         self.random_state = random_state
         self.cache_mb = cache_mb
+        self.polish = polish
         self.n_jobs = n_jobs
 
     def _check(self) -> None:
@@ -307,6 +313,8 @@ class FLOP(ScoreEstimator):
         _check_order_search(self.init, self.max_iter, self.time_limit)
         if self.cache_mb is not None:
             check_positive("cache_mb", self.cache_mb)
+        if self.polish not in ("none", "xges"):
+            raise ValueError(f"polish must be 'none' or 'xges', got {self.polish!r}")
 
     def _search(
         self, score: FamilyScore, initial_graph: DAG | None, names: Sequence[str]
@@ -318,4 +326,5 @@ class FLOP(ScoreEstimator):
             time_limit=self.time_limit,
             random_state=self.random_state,
             cache_mb=self.cache_mb,
+            polish=self.polish,
         )

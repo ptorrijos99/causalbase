@@ -22,13 +22,13 @@ import sys
 import time
 from collections.abc import Sequence
 from itertools import islice
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from causalbase._validation import check_count, check_positive, check_time_limit, resolve_seed
 from causalbase.graph import DAG
 from causalbase.order.polished import start_order
 from causalbase.scores._compiled import engine_of
-from causalbase.search import SearchResult
+from causalbase.search import SearchResult, xges
 
 if TYPE_CHECKING:
     from causalbase.scores import FamilyScore
@@ -203,6 +203,7 @@ def flop(
     time_limit: float | None = None,
     random_state: int | None = None,
     cache_mb: float | None = 2048,
+    polish: Literal["none", "xges"] = "none",
 ) -> SearchResult:
     """Run FLOP: its local search over orders, then its iterated local search.
 
@@ -233,6 +234,13 @@ def flop(
         search does not change, only how many families it scores again.
         ``flopsearch`` keeps no such cache (it updates Cholesky factors of the
         Gaussian BIC); with BDeu, scoring a family means counting the data.
+    polish : {"none", "xges"}, default="none"
+        ``"xges"`` ends every local search with XGES from its network, as
+        :func:`~causalbase.order.order_search` does, and compares and keeps the
+        polished networks (the kicks then swap a topological order of the
+        best one). ``"none"`` is FLOP as published. XGES has no time limit of
+        its own, so a local search that ends past `time_limit` is dropped
+        instead of polished.
 
     Returns
     -------
@@ -261,6 +269,8 @@ def flop(
         check_positive("cache_mb", cache_mb)
     if max_iter is None and time_limit is None:
         raise ValueError("set max_iter, time_limit or both, or the search never ends")
+    if polish not in ("none", "xges"):
+        raise ValueError(f"polish must be 'none' or 'xges', got {polish!r}")
     seed = resolve_seed(random_state)
     start = start_order(score, initial_order)
     # FLOP counts local searches: the first one, then one per kick.
@@ -271,8 +281,23 @@ def flop(
     k = max(1, round(math.log(n)))
     t0 = time.perf_counter()
     deadline = None if time_limit is None else t0 + time_limit
-    best_perm, best_par, best_sc = _local_search(ev, list(start), deadline)
-    best = sum(best_sc)
+
+    def finish(
+        perm: list[int], par: list[int], sc: list[float]
+    ) -> tuple[list[int], list[frozenset[int]], float]:
+        parents = [frozenset(_bits(m)) for m in par]
+        if polish == "none":
+            return perm, parents, sum(sc)
+        network = DAG.from_edges(n, [(u, v) for v in range(n) for u in parents[v]])
+        res = xges(score, initial_graph=network)
+        dag = res.dag
+        order = [int(v) for v in dag.topological_order()]
+        return order, [frozenset(dag.parents(v)) for v in range(n)], float(res.score)
+
+    def late() -> bool:
+        return polish != "none" and deadline is not None and time.perf_counter() >= deadline
+
+    best_perm, best_par, best = finish(*_local_search(ev, list(start), deadline))
     trace = [(time.perf_counter() - t0, 0, best)]
     restarts = 1
     while (max_restarts is None or restarts < max_restarts) and (
@@ -282,12 +307,15 @@ def flop(
         for _ in range(k):
             i, j = rng.randrange(n), rng.randrange(n)
             perm[i], perm[j] = perm[j], perm[i]
-        perm, par, sc = _local_search(ev, perm, deadline)
+        found = _local_search(ev, perm, deadline)
         restarts += 1
-        if sum(sc) > best + EPS:
-            best_perm, best_par, best_sc, best = perm, par, sc, sum(sc)
+        if late():
+            break
+        perm, par, sc = finish(*found)
+        if sc > best + EPS:
+            best_perm, best_par, best = perm, par, sc
             trace.append((time.perf_counter() - t0, restarts - 1, best))
-    parents = [frozenset(_bits(m)) for m in best_par]
+    parents = best_par
     dag = DAG.from_edges(n, [(u, v) for v in range(n) for u in parents[v]])
     info = {
         "order": list(best_perm),
@@ -295,4 +323,4 @@ def flop(
         "restarts": restarts,
         "cache_evicted": ev.evicted,
     }
-    return SearchResult(dag, sum(best_sc), restarts - 1, trace, info)
+    return SearchResult(dag, best, restarts - 1, trace, info)

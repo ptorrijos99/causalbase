@@ -7,6 +7,7 @@ All notable changes to causalbase are listed here. The project follows [semantic
 ### Added
 
 - `criterion="bds"` in every estimator and in `make_score`, for `BDeuScore(sparse=True)`, with either structure prior.
+- `polish="xges"` in `flop` and `FLOP`: every local search ends with XGES from its network, as in `OrderSearch`, and the polished networks are the ones compared and kicked; `"none"`, the default, is FLOP as published.
 
 ### Fixed
 

@@ -6,7 +6,7 @@ import pytest
 from _samples import load_cell
 from causalbase.order import SearchResult, flop
 from causalbase.scores import BDeuScore
-from causalbase.search import ges
+from causalbase.search import ges, xges
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +56,24 @@ def test_flop_needs_a_limit(alarm_small):
         flop(BDeuScore(alarm_small, prior="tetrad"), list(range(alarm_small.n_vars)))
 
 
+def test_xges_polish_ends_each_local_search_with_xges(alarm_small):
+    fast = BDeuScore(alarm_small, prior="tetrad")
+    plain = flop(fast, max_iter=0, random_state=4)
+    polished = flop(fast, max_iter=0, random_state=4, polish="xges")
+    # One local search, then XGES from its network: the score XGES reaches from there, never lower.
+    assert polished.score == pytest.approx(xges(fast, initial_graph=plain.dag).score, abs=1e-6)
+    assert polished.score >= plain.score - 1e-9
+    assert abs(polished.score - fast.score_dag(polished.dag)) < 1e-6
+    pos = {v: i for i, v in enumerate(polished.info["order"])}
+    for v, ps in enumerate(polished.info["parents"]):
+        assert ps == frozenset(polished.dag.parents(v))
+        assert all(pos[u] < pos[v] for u in ps)
+    more = flop(fast, max_iter=3, random_state=4, polish="xges")
+    assert more.score >= polished.score - 1e-9 and more.n_iter == 3
+    with pytest.raises(ValueError, match="polish"):
+        flop(fast, max_iter=1, polish="ges")
+
+
 def test_a_tight_cache_budget_gives_the_same_search(alarm_small):
     # The draws do not depend on cache hits, so dropping scores only costs their recomputation.
     fast = BDeuScore(alarm_small, prior="tetrad")
@@ -67,3 +85,23 @@ def test_a_tight_cache_budget_gives_the_same_search(alarm_small):
     assert tight.info["cache_evicted"] > 0 and free.info["cache_evicted"] == 0
     with pytest.raises(ValueError, match="cache_mb"):
         flop(fast, max_iter=1, cache_mb=0)
+
+
+def test_xges_polish_stops_at_the_time_limit(alarm_small):
+    # XGES has no time limit: past the deadline no further local search is polished.
+    fast = BDeuScore(alarm_small, prior="tetrad")
+    result = flop(fast, time_limit=1e-6, random_state=4, polish="xges")
+    assert result.n_iter <= 1
+    assert abs(result.score - fast.score_dag(result.dag)) < 1e-6
+
+
+def test_the_estimator_takes_polish():
+    from causalbase import FLOP
+    from causalbase.datasets import load_asia
+
+    data = load_asia().data
+    plain = FLOP(max_iter=0, time_limit=None, random_state=0).fit(data)
+    polished = FLOP(max_iter=0, time_limit=None, random_state=0, polish="xges").fit(data)
+    assert polished.score_ >= plain.score_ - 1e-9
+    with pytest.raises(ValueError, match="polish"):
+        FLOP(max_iter=0, time_limit=None, polish="ges").fit(data)
