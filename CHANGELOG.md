@@ -20,6 +20,10 @@ Constraint-based causal discovery (conditional independence tests, PC and CD-NOD
 - `polish="xges"` in `flop` and `FLOP`: every local search ends with XGES from its network, as in `OrderSearch`, and the polished networks are the ones compared and kicked; `"none"`, the default, is FLOP as published.
 - The examples draw their figures, and four are new: the exact optimum against a search over orders, non-Gaussian data with RCD, the choice of score, and PC and CD-NOD on data from several regions, where pooling them misleads PC.
 
+### Changed
+
+- `RCD` now defaults to `method="exact"` (HC), and `rcd` to `method="sort"`, the most accurate of the methods that read only the cumulants; both were `"deflation"`. Every RCD function defaults to `lambda_selection="fixed"` instead of `"bic"`. On simulated linear models with 20 variables, 2000 rows and five noise distributions, `"exact"` recovered the most ancestor pairs and edges, followed by `"sort"` and `"deflation"`, and the fixed penalty gave slightly more accurate edges than BIC with every method. Pass `method="deflation", lambda_selection="bic"` for the results of 0.3.0.
+
 ### Fixed
 
 - `ExactSearch` and `exact_search` scored BDs as BDeu in their counting kernels, so with `BDeuScore(sparse=True)` they could return a network that was not the best under BDs. They now score it as the searches do.

@@ -230,21 +230,21 @@ With `max_parents`, the search is an integer program in the style of GOBNILP (Cu
 Unlike the searches above, `RCD` scores no graph. It assumes a linear structural equation model `x = Bx + e` with `B` acyclic and non-Gaussian noise, which makes the causal order identifiable, and reads that order off the third- and fourth-order cumulants of the data. Under Gaussian noise every DAG of a Markov equivalence class fits the data equally well and no method of this kind can recover the order, so such data are better left to `GES(criterion="gaussian_bic")`.
 
 ```python
-RCD(method="deflation", order=4, pruning="adaptive_lasso", lambda_selection="bic")
+RCD(method="exact", order=4, pruning="adaptive_lasso", lambda_selection="fixed")
 ```
 
-The data are read once, into moment sums about the column means, and from them into unbiased cumulant estimates (the k-statistics). For a pair of variables, a tau discriminator measures how much their joint cumulants depart from what they would be if the first were a cause of the second; summed over the other variables, the smallest total marks the most exogenous variable, the source. `order=4` uses the fourth-order discriminator, which needs excess kurtosis in the noise, and `order=3` the third-order one, which needs skew. What follows each source is what `method` sets:
+The data are reduced to moment sums about the column means, and from them to unbiased cumulant estimates (the k-statistics). For a pair of variables, a tau discriminator measures how much their joint cumulants depart from what they would be if the first were a cause of the second; summed over the other variables, the smallest total marks the most exogenous variable, the source. `order=4` uses the fourth-order discriminator, which needs excess kurtosis in the noise, and `order=3` the third-order one, which needs skew. What follows each source is what `method` sets:
 
 | `method` | After each source | Passes over the data |
 |---|---|---|
-| `"deflation"` (default) | Removes it from the cumulants with the OLS coefficients `cov[j, s] / var[s]`, and looks for the next source among the rest | 1 |
-| `"exact"` | Removes it from the data, `x_j -= beta_j * x_s`, and computes the cumulants again | `p - 1` |
-| `"ratio"` | Removes it from the cumulants with cumulant-ratio coefficients, as FedISHC does | 1 |
+| `"exact"` (default) | Removes it from the data, `x_j -= beta_j * x_s`, and computes the cumulants again | `p - 1` |
 | `"sort"` | Nothing: the order is a single sort by the tau row sums | 1 |
+| `"deflation"` | Removes it from the cumulants with the OLS coefficients `cov[j, s] / var[s]`, and looks for the next source among the rest | 1 |
+| `"ratio"` | Removes it from the cumulants with cumulant-ratio coefficients, as FedISHC does | 1 |
 
-Two published methods are settings of this one. HC-LiNGAM (Chen et al., 2025) is `RCD(method="sort")` and HC, from the same paper, `RCD(method="exact")`; both give the orders and coefficients of the original implementation, which `tests/lingam/test_reference_implementation.py` checks. Deflating the cumulants is exact in the population limit. On a sample, each step works on statistics that earlier steps already deflated, so an error made early carries into every later step; `"exact"` avoids that drift at the price of a pass over the data per variable, which matters most with few variables or noise close to Gaussian, where the tau signal is weak to begin with.
+Two published methods are settings of this one. HC-LiNGAM (Chen et al., 2025) is `RCD(method="sort")` and HC, from the same paper, `RCD(method="exact")`; both give the orders and coefficients of the original implementation, which `tests/lingam/test_reference_implementation.py` checks. Deflating the cumulants is exact in the population limit. On a sample, each step works on statistics that earlier steps already deflated, so an error made early carries into every later step; `"exact"` avoids that drift at the price of a pass over the data per variable, which matters most with few variables or noise close to Gaussian, where the tau signal is weak to begin with. On simulated linear models with 20 variables, 2000 rows and five noise distributions, `"exact"` recovers the most ancestor pairs and edges, followed by `"sort"` and then `"deflation"`, so `"exact"` is the default; `"sort"` is the best choice when the data can be read only once.
 
-Once the order is fixed, each variable is regressed on the ones before it, from the covariance alone. `pruning="adaptive_lasso"` (Zou, 2006) sets the coefficients of absent edges to zero, with the penalty chosen by BIC over a grid of 20 (`lambda_selection="bic"`) or fixed at 0.01 times the mean variance of the predecessors (`"fixed"`); `pruning=None` is ordinary least squares, which keeps every predecessor as a parent, so `dag_` is then complete. The fitted model has `causal_order_`, `coef_` (with `coef_[child, parent]` the coefficient of `parent` in `child`'s equation), `dag_` and `adjacency_`.
+Once the order is fixed, each variable is regressed on the ones before it, from the covariance alone. `pruning="adaptive_lasso"` (Zou, 2006) sets the coefficients of absent edges to zero, with the penalty fixed at 0.01 times the mean variance of the predecessors (`lambda_selection="fixed"`, the default, which gave slightly more accurate edges in the same simulations) or chosen by BIC over a grid of 20 (`"bic"`); `pruning=None` is ordinary least squares, which keeps every predecessor as a parent, so `dag_` is then complete. The fitted model has `causal_order_`, `coef_` (with `coef_[child, parent]` the coefficient of `parent` in `child`'s equation), `dag_` and `adjacency_`.
 
 The functions behind the estimator work on the statistics, so data that do not fit in memory can be read in chunks:
 
@@ -252,7 +252,7 @@ The functions behind the estimator work on the statistics, so data that do not f
 from causalbase.lingam import cumulants_from_sums, moment_sums, rcd
 
 stats = cumulants_from_sums([moment_sums(chunk) for chunk in chunks])
-result = rcd(stats, method="deflation")
+result = rcd(stats)  # method="sort", the best of the one-pass methods
 result.causal_order, result.coef, result.to_dag(threshold=0.1)
 ```
 

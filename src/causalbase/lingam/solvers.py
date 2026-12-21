@@ -4,16 +4,18 @@ Every solver finds a causal order with the tau discriminator, third or fourth
 order, and then estimates B on that order from the covariance. They differ
 only in what happens after a source is found:
 
-``method="deflation"`` (RCD)
+:func:`rcd_exact` (HC, the default of :class:`RCD`)
+    Deflates the data itself and recomputes its cumulants after each source,
+    so no estimation error carries from one step to the next. The most
+    accurate of the four.
+``method="sort"`` (HC-LiNGAM, the default of :func:`rcd`)
+    No deflation: sorts once by the tau row sums. The most accurate of the
+    methods that need only the cumulants.
+``method="deflation"``
     Removes the source from the cumulants with the OLS coefficients
     ``cov[j, s] / var[s]`` and searches again, without going back to the data.
 ``method="ratio"`` (FedISHC with ``order=3``)
     The same, with the cumulant-ratio coefficients ``Cum(s, .., s, j) / Cum(s, .., s)``.
-``method="sort"`` (HC-LiNGAM)
-    No deflation: sorts once by the tau row sums.
-:func:`rcd_exact` (HC)
-    Deflates the data itself and recomputes its cumulants after each source,
-    so no estimation error carries from one step to the next.
 
 RCD here stands for regression-directed cumulants. It is unrelated to the
 Repetitive Causal Discovery of Maeda and Shimizu (2020), which shares the
@@ -217,10 +219,10 @@ def _deflated_order(cur: Cumulants, order: int, method: Method) -> list[int]:
 def rcd(
     stats: Cumulants,
     *,
-    method: Method = "deflation",
+    method: Method = "sort",
     order: Literal[3, 4] | None = None,
     pruning: Pruning = "adaptive_lasso",
-    lambda_selection: LambdaSelection = "bic",
+    lambda_selection: LambdaSelection = "fixed",
 ) -> RCDResult:
     """Find the causal order from the cumulants, then estimate the coefficients.
 
@@ -228,16 +230,20 @@ def rcd(
     ----------
     stats : Cumulants
         Output of :func:`~causalbase.lingam.cumulants_from_sums`.
-    method : {"deflation", "ratio", "sort"}, optional
-        What follows each source; see the module docstring.
+    method : {"sort", "deflation", "ratio"}, default="sort"
+        What follows each source; see the module docstring. Of the methods
+        that need only the cumulants, ``"sort"`` is the most accurate;
+        :func:`rcd_exact`, which goes back to the data, is more accurate still.
     order : {3, 4} or None, optional
         Which tau discriminator to use. Defaults to 4 when `stats` has
         fourth-order cumulants, else 3.
     pruning : {"adaptive_lasso", None}, default="adaptive_lasso"
         How the coefficients are estimated on the order; ``None`` is OLS,
         which keeps every predecessor as a parent.
-    lambda_selection : {"bic", "fixed"}, default="bic"
-        Penalty selection for the adaptive lasso.
+    lambda_selection : {"fixed", "bic"}, default="fixed"
+        Penalty selection for the adaptive lasso. ``"fixed"`` sets it to 0.01
+        times the mean variance of the parents; ``"bic"`` picks it from a grid
+        by BIC.
 
     Returns
     -------
@@ -341,7 +347,7 @@ def rcd_exact(
     *,
     order: Literal[3, 4] = 4,
     pruning: Pruning = "adaptive_lasso",
-    lambda_selection: LambdaSelection = "bic",
+    lambda_selection: LambdaSelection = "fixed",
 ) -> RCDResult:
     """Find the causal order by deflating the data after each source, as HC does.
 

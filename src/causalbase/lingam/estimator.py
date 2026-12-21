@@ -39,14 +39,15 @@ class RCD(Estimator):
 
     Parameters
     ----------
-    method : {"deflation", "exact", "ratio", "sort"}, default="deflation"
-        What follows each source. ``"deflation"`` removes it from the
-        cumulants with regression coefficients and searches again, so the data
-        are read once. ``"exact"`` removes it from the data and recomputes the
-        cumulants, one pass per variable, so no estimation error carries from
-        one step to the next. ``"ratio"`` removes it from the cumulants with
-        cumulant-ratio coefficients, as FedISHC does. ``"sort"`` sorts once by the
-        tau discriminator.
+    method : {"exact", "deflation", "ratio", "sort"}, default="exact"
+        What follows each source. ``"exact"`` removes it from the data and
+        recomputes the cumulants, one pass per variable, so no estimation
+        error carries from one step to the next; it is the most accurate of
+        the four. ``"deflation"`` removes it from the cumulants with
+        regression coefficients and searches again, so the data are read
+        once. ``"ratio"`` removes it from the cumulants with cumulant-ratio
+        coefficients, as FedISHC does. ``"sort"`` sorts once by the tau
+        discriminator.
     order : {3, 4}, default=4
         Order of the cumulants behind the tau discriminator. The fourth-order
         one needs excess kurtosis, the third-order one skew. HC-LiNGAM is
@@ -55,8 +56,10 @@ class RCD(Estimator):
     pruning : {"adaptive_lasso", None}, default="adaptive_lasso"
         How coefficients are estimated on the order. ``None`` is ordinary
         least squares, which keeps every predecessor as a parent.
-    lambda_selection : {"bic", "fixed"}, default="bic"
-        Penalty selection for the adaptive lasso.
+    lambda_selection : {"fixed", "bic"}, default="fixed"
+        Penalty selection for the adaptive lasso. ``"fixed"`` sets it to 0.01
+        times the mean variance of the parents; ``"bic"`` picks it from a grid
+        by BIC.
 
     Attributes
     ----------
@@ -85,10 +88,10 @@ class RCD(Estimator):
 
     def __init__(
         self,
-        method: Literal["deflation", "exact", "ratio", "sort"] = "deflation",
+        method: Literal["exact", "deflation", "ratio", "sort"] = "exact",
         order: Literal[3, 4] = 4,
         pruning: Pruning = "adaptive_lasso",
-        lambda_selection: LambdaSelection = "bic",
+        lambda_selection: LambdaSelection = "fixed",
     ) -> None:
         self.method = method
         self.order = order

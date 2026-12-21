@@ -8,9 +8,11 @@ non-Gaussian model. Every solver is a pure function of those statistics, so
 
 :class:`RCD` is the estimator, and the published methods are its settings:
 
-- RCD: ``RCD()``, which reads the data once.
-- HC-LiNGAM: ``RCD(method="sort")``.
-- HC: ``RCD(method="exact")``, one pass over the data per variable.
+- HC: ``RCD()``, i.e. ``RCD(method="exact")``, one pass over the data per
+  variable; the default, as the most accurate.
+- HC-LiNGAM: ``RCD(method="sort")``, which reads the data once.
+- RCD with deflation of the cumulants: ``RCD(method="deflation")``, which
+  also reads the data once.
 
 The functions behind it take the cumulants (:func:`rcd`) or the data
 (:func:`rcd_exact`).

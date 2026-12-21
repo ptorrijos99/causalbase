@@ -21,9 +21,9 @@ PROBLEMS = list({case["name"]: case for case in CASES}.values())
 # original divides Cum(x_j, x_j, x_s) by Cum(x_s, x_s, x_s), which estimates the
 # square of the coefficient, and rcd(method="ratio") uses the coefficient.
 SETTINGS = {
-    "fedrcd": {},
+    "fedrcd": {"method": "deflation"},
     "fedrcd_noniterative": {"method": "sort"},
-    "ishc": {"order": 3},
+    "ishc": {"method": "deflation", "order": 3},
     "fedhc": {"method": "sort", "order": 3},
 }
 
