@@ -93,6 +93,48 @@ On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erd
 | 50 | 3 | 148 | 57.6 | 41.0 | 2.2 | 0.05 | 0.10 | 3.30 |
 | 50 | 4 | 205 | 80.2 | 39.8 | 13.6 | 0.06 | 0.12 | 5.06 |
 
+## PC and CD-NOD against causal-learn
+
+`PC` and `CDNOD` against causal-learn 0.1.4.4's `pc` and `cdnod` with their defaults, at `alpha=0.05`, after a warm-up run so that compilation is not counted, and the best of three runs on the networks under 100 variables. The chi-square test runs on the sample of each network; Fisher's z on 5000 rows of a linear Gaussian model on the same graph; CD-NOD, with Fisher's z, on 6000 rows from three domains in which about a third of the variables change the mean of their noise. causalbase runs on one thread (`n_jobs=1`) and on every thread (`n_jobs=-1`); causal-learn has one, and its runs were stopped at 900 s. Seconds, with the number of tests causalbase ran and the speedup on one thread:
+
+PC with the chi-square test:
+
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+|---|---:|---:|---:|---:|---:|---:|---|
+| alarm | 37 | 7,642 | 3.01 | 0.115 | 0.029 | 26x | Yes |
+| hailfinder | 56 | 14,004 | 5.63 | 0.157 | 0.036 | 36x | Yes |
+| hepar2 | 70 | 32,921 | 14.3 | 0.755 | 0.133 | 19x | Yes |
+| win95pts | 76 | 28,166 | 12.8 | 0.575 | 0.076 | 22x | Yes |
+| andes | 223 | 193,635 | 210 | 3.49 | 0.652 | 60x | Yes |
+| link | 724 | 9,187,042 | | 519 | 50.5 | | |
+| munin | 1041 | 120,342,401 | | | 158 | | |
+
+PC with Fisher's z:
+
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+|---|---:|---:|---:|---:|---:|---:|---|
+| alarm | 37 | 11,543 | 1.80 | 0.011 | 0.012 | 160x | Yes |
+| hailfinder | 56 | 1,149,046 | 177 | 0.460 | 0.067 | 385x | Yes |
+| hepar2 | 70 | 197,814 | 34.0 | 0.086 | 0.047 | 394x | Yes |
+| win95pts | 76 | 40,152 | 9.03 | 0.032 | 0.033 | 283x | Yes |
+| andes | 223 | 1,921,235 | > 900 | 0.999 | 0.598 | > 900x | |
+| link | 724 | 29,051,252 | | 9.76 | 3.33 | | |
+
+CD-NOD with Fisher's z:
+
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+|---|---:|---:|---:|---:|---:|---:|---|
+| alarm | 37 | 19,039 | 3.05 | 0.016 | 0.015 | 188x | Yes |
+| hailfinder | 56 | 318,250 | 49.1 | 0.132 | 0.043 | 373x | All but one edge |
+| hepar2 | 70 | 226,924 | 38.1 | 0.091 | 0.045 | 417x | Yes |
+| win95pts | 76 | 179,946 | 32.3 | 0.091 | 0.050 | 355x | All but one edge |
+| andes | 223 | 3,456,682 | > 900 | 1.27 | 0.659 | > 700x | |
+| link | 724 | 2,199,638,674 | | | 183 | | |
+
+Both libraries run the same tests and return the same graph wherever causal-learn's is acyclic. The two exceptions are CD-NOD on `hailfinder` and `win95pts`, where a collider closes a directed cycle in causal-learn's graph and causalbase, which does not orient it, points that one edge the other way. The gap is narrower with the discrete tests because a test reads every row in either library, and what causalbase saves is the Python around each test and the counting it carries over from one conditioning set to the next. Fisher's z works from the correlation matrix, so a test costs microseconds and nearly all of causal-learn's time goes to the Python around it. Threads pay off when a level has many pairs with many sets to test, as on the larger networks, and do little on `alarm`, which takes milliseconds either way.
+
+The cost of PC is the number of tests, and that follows the number of subsets of the neighbours of the densest variables more than the number of variables. On `munin` the chi-square search ends at level 5. Fisher's z on its linear Gaussian data, though, keeps a variable with 35 neighbours: level 8 alone runs 511 million tests in 50 s on every thread, each level costing about two and a half times the one before, so that run was stopped. The chi-square search on `pathfinder` and `pigs` grows in the same way (23 million tests at level 4 and 27 million at level 5). `max_cond_size` bounds the levels, and the cost with them, at the price of the separations that need larger sets.
+
 ## Against earlier versions
 
 GES and its scores were written inside fedcausal and went through three unreleased versions there before they moved here. The first was plain Python and the second compiled its counting, path checks and CPDAG completion. The same data and the same structure prior through both, on the same machine:

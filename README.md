@@ -48,8 +48,10 @@ Every distinct value of a column is a level, so a numeric column is read as cate
 | `HillClimbing` | A DAG | Hill climbing or tabu search over DAGs, with restarts |
 | `ExactSearch` | The best DAG | Dynamic programming, or integer programming under a parent limit |
 | `RCD` | A DAG and its coefficients | The causal order of a linear model with non-Gaussian noise, from higher-order cumulants; HC-LiNGAM and HC (Chen et al., 2025) are among its settings |
+| `PC` | The equivalence class | Conditional independence tests (Fisher's z, chi-square, G-test) remove edges, order-independent (PC-stable); colliders and Meek's rules orient the rest |
+| `CDNOD` | The equivalence class, and the variables whose mechanisms change | CD-NOD (Huang et al., 2020): PC over the variables and a domain or time index, never a child |
 
-All but RCD take the score by name, with the same parameters: `criterion="bdeu"` (the default), `"bds"` or `"bic"` on categorical data, and `"gaussian_bic"` or `"bge"` on continuous data. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces.
+All but RCD, PC and CDNOD take the score by name, with the same parameters: `criterion="bdeu"` (the default), `"bds"` or `"bic"` on categorical data, and `"gaussian_bic"` or `"bge"` on continuous data. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces.
 
 Every estimator follows scikit-learn's conventions (hyperparameters in the constructor, `fit` to learn, results ending in an underscore) without depending on it, so `clone`, `GridSearchCV` and pipelines work, and `score(X)` is the log likelihood of held-out rows. Behind each one there is a function that takes a score object and returns a `SearchResult`, for those who want to choose the starting point, the limits or the score themselves:
 

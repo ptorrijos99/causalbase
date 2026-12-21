@@ -49,13 +49,15 @@ autodoc_default_options = {
 }
 autodoc_typehints = "none"
 autosummary_generate = True
-# ges and GES, flop and FLOP, rcd and RCD would share one stub file on a
-# case-insensitive file system.
+# ges and GES, flop and FLOP, rcd and RCD, pc and PC, cdnod and CDNOD would
+# share one stub file on a case-insensitive file system.
 autosummary_filename_map = {
     "causalbase.search.ges": "causalbase.search.ges_function",
     "causalbase.search.xges": "causalbase.search.xges_function",
     "causalbase.order.flop": "causalbase.order.flop_function",
     "causalbase.lingam.rcd": "causalbase.lingam.rcd_function",
+    "causalbase.constraint.pc": "causalbase.constraint.pc_function",
+    "causalbase.constraint.cdnod": "causalbase.constraint.cdnod_function",
 }
 
 # numpydoc would otherwise emit a second, undocumented entry for every class

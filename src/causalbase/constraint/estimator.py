@@ -1,0 +1,361 @@
+"""The constraint-based estimators: PC and CD-NOD."""
+
+from __future__ import annotations
+
+from numbers import Integral
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from causalbase._base import Estimator, is_frame, named_adjacency
+from causalbase._validation import check_n_jobs
+from causalbase.constraint.citest import CI_TESTS, make_ci_test
+from causalbase.constraint.pc import _check_args, cdnod, pc
+from causalbase.data import ContinuousDataset, DiscreteDataset, as_continuous, as_discrete
+from causalbase.graph import PDAG
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import numpy.typing as npt
+    import pandas as pd
+    from typing_extensions import Self
+
+    from causalbase.constraint.citest import TestName
+    from causalbase.constraint.pc import PCResult
+    from causalbase.data.dataset import DiscreteLike
+    from causalbase.graph import DAG
+
+__all__ = ["CDNOD", "PC"]
+
+
+def _check(alpha: object, test: object, max_cond_size: object, n_jobs: object) -> None:
+    if test not in CI_TESTS:
+        raise ValueError(f"test must be one of {CI_TESTS}, got {test!r}")
+    _check_args(alpha, max_cond_size)
+    check_n_jobs(n_jobs)
+
+
+def _encode(
+    test: TestName, X: DiscreteLike | ContinuousDataset | npt.ArrayLike
+) -> DiscreteDataset | ContinuousDataset:
+    data = as_continuous(X) if test == "fisherz" else as_discrete(X)  # type: ignore[arg-type]
+    if data.n_rows == 0:
+        raise ValueError("X has no rows")
+    return data
+
+
+def _named_sepsets(
+    result: PCResult, names: Sequence[str]
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    return {
+        (names[i], names[j]): tuple(names[k] for k in s) for (i, j), s in result.sepsets.items()
+    }
+
+
+class _ConstraintEstimator(Estimator):
+    alpha: float
+    test: TestName
+    max_cond_size: int | None
+    n_jobs: int
+
+    cpdag_: PDAG
+    feature_names_in_: npt.NDArray[np.object_]
+
+    @property
+    def adjacency_(self) -> pd.DataFrame:
+        """pandas.DataFrame: The learned graph as a named adjacency matrix."""
+        self._check_fitted("cpdag_")
+        return named_adjacency(self.cpdag_, self.feature_names_in_)
+
+
+class PC(_ConstraintEstimator):
+    """Learn a causal structure with the PC algorithm.
+
+    The search is :func:`~causalbase.constraint.pc` (Spirtes, Glymour and
+    Scheines, 2000) in its order-independent form, PC-stable (Colombo and
+    Maathuis, 2014): it removes the edges between variables that a
+    conditional independence test finds independent given some set of their
+    neighbours, by levels of growing set size, then orients the unshielded
+    colliders and closes the graph under Meek's rules.
+
+    Parameters
+    ----------
+    alpha : float, default=0.05
+        Significance level of the tests; a pair is independent when the
+        p-value exceeds it, so smaller values keep more edges.
+    test : {"fisherz", "chisq", "gsq"}, default="fisherz"
+        The test: Fisher's z of the partial correlation, for continuous data;
+        Pearson's chi-square or the G-test, for discrete data. See
+        :class:`~causalbase.constraint.FisherZ`,
+        :class:`~causalbase.constraint.ChiSquare` and
+        :class:`~causalbase.constraint.GSquare`.
+    max_cond_size : int or None, default=None
+        Largest conditioning set tested. ``None`` is no limit.
+    n_jobs : int, default=1
+        Threads that test the pairs of a level of the skeleton search; -1 is
+        every thread numba has. The result does not depend on it.
+
+    Attributes
+    ----------
+    cpdag_ : PDAG
+        The learned Markov equivalence class. With conflicting tests it may
+        have no DAG in it.
+    dag_ : DAG or None
+        A DAG of `cpdag_`, or None if there is none.
+    adjacency_ : pandas.DataFrame
+        `cpdag_` with the variable names: ``A[i, j] = 1`` and ``A[j, i] = 0`` is
+        ``i -> j``, and both set is an undirected edge.
+    sepsets_ : dict of (str, str) to tuple of str
+        For each pair of variables found independent, the first set that
+        separated them.
+    n_tests_ : int
+        Conditional independence tests run.
+    n_features_in_ : int
+        Number of variables.
+    feature_names_in_ : ndarray of str
+        Variable names.
+
+    Examples
+    --------
+    >>> from causalbase import PC
+    >>> from causalbase.datasets import load_asia
+    >>> model = PC(test="chisq").fit(load_asia().data)
+    >>> model.cpdag_
+    PDAG(num_nodes=8, directed=..., undirected=...)
+    """
+
+    def __init__(
+        self,
+        alpha: float = 0.05,
+        test: TestName = "fisherz",
+        max_cond_size: int | None = None,
+        n_jobs: int = 1,
+    ) -> None:
+        self.alpha = alpha
+        self.test = test
+        self.max_cond_size = max_cond_size
+        self.n_jobs = n_jobs
+
+    def fit(self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike, y: None = None) -> Self:
+        """Learn the structure of `X`.
+
+        Parameters
+        ----------
+        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
+            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``, and for
+            the discrete tests every distinct value of a column is a level.
+        y : None
+            Ignored.
+
+        Returns
+        -------
+        self
+
+        Raises
+        ------
+        ValueError
+            If `X` has no rows or a hyperparameter is out of range.
+        """
+        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
+        data = _encode(self.test, X)
+        result = pc(make_ci_test(self.test, data, self.n_jobs), self.alpha, self.max_cond_size)
+        self.cpdag_ = result.cpdag
+        self.dag_: DAG | None = result.dag
+        self.sepsets_ = _named_sepsets(result, data.names)
+        self.n_tests_ = result.n_tests
+        self.n_features_in_ = data.n_vars
+        self.feature_names_in_ = np.asarray(data.names, dtype=object)
+        return self
+
+
+class CDNOD(_ConstraintEstimator):
+    """Learn a causal structure from nonstationary or heterogeneous data with CD-NOD.
+
+    CD-NOD (Huang et al., JMLR 2020) adds to the variables a context
+    variable C, such as the domain, site, hospital or time index, which stands
+    for the unobserved factors that change between contexts, and runs PC over
+    both. A variable left adjacent to C has a causal mechanism that changes
+    with it. Edges at C are oriented out of it, since nothing causes the
+    context, and the changes orient more edges than PC alone could: for
+    ``C -> x - y`` with C and y apart, ``x -> y`` if ``x`` separates them and
+    ``C -> x <- y`` otherwise. See :func:`~causalbase.constraint.cdnod`.
+
+    Parameters
+    ----------
+    alpha : float, default=0.05
+        Significance level of the tests.
+    test : {"fisherz", "chisq", "gsq"}, default="fisherz"
+        The test, which also runs on C: with ``"fisherz"`` C is read as a
+        number, so the test sees changes that are linear in it (any change,
+        with two contexts); with the discrete tests each value of C is a level.
+    max_cond_size : int or None, default=None
+        Largest conditioning set tested. ``None`` is no limit.
+    n_jobs : int, default=1
+        Threads that test the pairs of a level of the skeleton search; -1 is
+        every thread numba has. The result does not depend on it.
+
+    Attributes
+    ----------
+    cpdag_ : PDAG
+        The learned graph over the variables of `X`, C left out.
+    augmented_cpdag_ : PDAG
+        The graph over the variables and C, which is its last node.
+    changing_ : list of str
+        The variables whose mechanisms change with C, in the order of `X`.
+    context_name_ : str
+        The name C goes by in `augmented_cpdag_` and `sepsets_`.
+    adjacency_ : pandas.DataFrame
+        `cpdag_` with the variable names: ``A[i, j] = 1`` and ``A[j, i] = 0`` is
+        ``i -> j``, and both set is an undirected edge.
+    sepsets_ : dict of (str, str) to tuple of str
+        For each pair found independent, C included, the first set that
+        separated them.
+    n_tests_ : int
+        Conditional independence tests run.
+    n_features_in_ : int
+        Number of variables, C left out.
+    feature_names_in_ : ndarray of str
+        Variable names, C left out.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase import CDNOD
+    >>> rng = np.random.default_rng(0)
+    >>> c = np.repeat([0, 1], 1000)
+    >>> x0 = rng.normal(size=2000) + 2.0 * c  # its mechanism changes between the domains
+    >>> x1 = 0.8 * x0 + rng.normal(size=2000)
+    >>> model = CDNOD().fit(np.column_stack([x0, x1]), c)
+    >>> model.changing_, model.cpdag_.directed_edges()
+    (['x0'], [(0, 1)])
+    """
+
+    def __init__(
+        self,
+        alpha: float = 0.05,
+        test: TestName = "fisherz",
+        max_cond_size: int | None = None,
+        n_jobs: int = 1,
+    ) -> None:
+        self.alpha = alpha
+        self.test = test
+        self.max_cond_size = max_cond_size
+        self.n_jobs = n_jobs
+
+    def fit(
+        self,
+        X: DiscreteLike | ContinuousDataset | npt.ArrayLike,
+        c: npt.ArrayLike | str | int,
+        y: None = None,
+    ) -> Self:
+        """Learn the structure of `X`, whose mechanisms may change with `c`.
+
+        Parameters
+        ----------
+        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
+            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``, and for
+            the discrete tests every distinct value of a column is a level.
+        c : array-like of shape (n_rows,), str or int
+            The context of each row (domain, site or time index), or the name
+            or position of the column of `X` that holds it, which is then
+            taken out of the variables.
+        y : None
+            Ignored.
+
+        Returns
+        -------
+        self
+
+        Raises
+        ------
+        ValueError
+            If `X` has no rows, `c` does not have one value per row or names
+            no column, or a hyperparameter is out of range.
+        """
+        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
+        X, context, name = _split_context(X, c)
+        data = _encode(self.test, X)
+        if len(context) != data.n_rows:
+            raise ValueError(f"c has {len(context)} values, expected one per row ({data.n_rows})")
+        if name is None:
+            name = "C"
+            while name in data.names:
+                name += "_"
+        augmented = _augment(data, context, name)
+        test = make_ci_test(self.test, augmented, self.n_jobs)
+        result = cdnod(test, -1, self.alpha, self.max_cond_size)
+
+        n = data.n_vars
+        cpdag = PDAG(n)
+        for u, v in result.cpdag.directed_edges():
+            if u < n and v < n:
+                cpdag.add_directed(u, v)
+        for u, v in result.cpdag.undirected_edges():
+            if u < n and v < n:
+                cpdag.add_undirected(u, v)
+        self.cpdag_ = cpdag
+        self.augmented_cpdag_ = result.cpdag
+        self.changing_ = [data.names[v] for v in result.changing]
+        self.context_name_ = name
+        self.sepsets_ = _named_sepsets(result, augmented.names)
+        self.n_tests_ = result.n_tests
+        self.n_features_in_ = n
+        self.feature_names_in_ = np.asarray(data.names, dtype=object)
+        return self
+
+
+def _split_context(
+    X: Any, c: npt.ArrayLike | str | int
+) -> tuple[Any, npt.NDArray[Any], str | None]:
+    """Return `X` without the context column if `c` names one, the context, and its name."""
+    if isinstance(c, (str, Integral)) and not isinstance(c, bool):
+        if is_frame(X):
+            columns = [str(col) for col in X.columns]
+            if isinstance(c, str):
+                if c not in columns:
+                    raise ValueError(f"c names no column of X: {c!r}")
+                j = columns.index(c)
+            else:
+                j = int(c)
+            if not -len(columns) <= j < len(columns):
+                raise ValueError(f"c is not a column of X: {c!r}")
+            j %= len(columns)
+            return X.drop(columns=X.columns[j]), X.iloc[:, j].to_numpy(), columns[j]
+        if isinstance(X, (ContinuousDataset, DiscreteDataset)):
+            frame = X.to_pandas() if isinstance(X, DiscreteDataset) else _frame(X)
+            return _split_context(frame, c)
+        if isinstance(c, str):
+            raise ValueError(f"c names a column, but X has no column names: {c!r}")
+        array = np.asarray(X)
+        if array.ndim != 2 or not -array.shape[1] <= int(c) < array.shape[1]:
+            raise ValueError(f"c is not a column of X: {c!r}")
+        j = int(c) % array.shape[1]
+        return np.delete(array, j, axis=1), array[:, j], f"x{j}"
+    return X, np.asarray(c).ravel(), None
+
+
+def _frame(data: ContinuousDataset) -> pd.DataFrame:
+    import pandas as pd
+
+    return pd.DataFrame(data.values, columns=list(data.names))
+
+
+def _augment(
+    data: DiscreteDataset | ContinuousDataset, context: npt.NDArray[Any], name: str
+) -> DiscreteDataset | ContinuousDataset:
+    """Return `data` with `context` as its last column, named `name`."""
+    if isinstance(data, ContinuousDataset):
+        try:
+            values = np.asarray(context, dtype=float)
+        except (TypeError, ValueError):
+            # Labels: their codes in sorted order.
+            values = np.unique(context.astype(str), return_inverse=True)[1].astype(float)
+        return ContinuousDataset(np.column_stack([data.values, values]), [*data.names, name])
+    labels, codes = np.unique(np.asarray(context).astype(str), return_inverse=True)
+    return DiscreteDataset(
+        np.column_stack([data.values, codes]),
+        [*data.cardinalities.tolist(), len(labels)],
+        [*data.names, name],
+        [*data.categories, tuple(labels.tolist())],
+    )

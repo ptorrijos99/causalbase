@@ -16,7 +16,7 @@ whose names start with an underscore, and names a module does not list in its
       :link-type: doc
 
       ``GES``, ``XGES``, ``OrderSearch``, ``FLOP``, ``HillClimbing``,
-      ``ExactSearch`` and ``RCD``: hyperparameters in the constructor, ``fit``
+      ``ExactSearch``, ``RCD``, ``PC`` and ``CDNOD``: hyperparameters in the constructor, ``fit``
       to learn.
 
    .. grid-item-card:: Search functions
@@ -25,6 +25,13 @@ whose names start with an underscore, and names a module does not list in its
 
       The functions behind the estimators, which take a score object, and the
       building blocks of the order searches.
+
+   .. grid-item-card:: Constraint-based search
+      :link: api/constraint
+      :link-type: doc
+
+      ``pc`` and ``cdnod``, the functions behind ``PC`` and ``CDNOD``, and the
+      conditional independence tests they take.
 
    .. grid-item-card:: Scores
       :link: api/scores
@@ -70,6 +77,7 @@ whose names start with an underscore, and names a module does not list in its
 
    api/estimators
    api/searches
+   api/constraint
    api/scores
    api/lingam
    api/data

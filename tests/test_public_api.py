@@ -10,6 +10,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 SUBPACKAGES = [
     "causalbase",
+    "causalbase.constraint",
     "causalbase.data",
     "causalbase.exact",
     "causalbase.exceptions",

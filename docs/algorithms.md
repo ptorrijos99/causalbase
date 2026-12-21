@@ -2,7 +2,7 @@
 
 What each estimator does, what its options change, and how it is made fast. The measurements behind the defaults are in [Benchmarks](benchmarks.md).
 
-GES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score.
+GES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score. PC and CD-NOD use no score either: they remove the edges that conditional independence tests reject, and return a CPDAG.
 
 The six score-based estimators share one interface. Each takes the parameters of its score first (`criterion`, `ess`, `expected_parents`, `prior`, `penalty_discount`, `alpha_w`), its own next and `n_jobs` last; learns with `fit(X, initial_graph=None)`; and keeps `dag_`, `cpdag_`, `score_`, `n_iter_`, `trace_` and `adjacency_`. Behind each there is a function of its subpackage that takes a score object and returns a `SearchResult`, with the network (`dag` and its class, `cpdag`), its `score`, `n_iter`, a `trace` of the best score over time and what else the search reports in `info`.
 
@@ -257,3 +257,56 @@ result.causal_order, result.coef, result.to_dag(threshold=0.1)
 ```
 
 The moment sums of each chunk are taken about the chunk's own mean and moved exactly to the pooled mean when they are merged, so they keep their precision wherever the data are located and the result is the same as for the whole table. `rcd_exact(x)` runs the exact method on a table, and `exact_order(first, deflate)` runs its search with the deflation left to the caller, which is how `fedcausal` runs FedRCD over sites that keep their data.
+
+## PC
+
+`PC` is the constraint-based counterpart of GES (Spirtes, Glymour and Scheines, 2000). It starts from the complete graph and removes the edge between two variables as soon as a conditional independence test finds them independent given some set of their neighbours; the sets are tried by levels, all those of size 0, then of size 1, and so on while some variable has enough neighbours. The unshielded triples `x - y - z` (with `x` and `z` apart) whose middle node is not among the sets that separated the ends become colliders `x -> y <- z`, and Meek's rules orient what follows from them. Under faithfulness and with correct tests the result is the CPDAG of the true DAG, the same class GES returns.
+
+```python
+PC(alpha=0.05, test="fisherz", max_cond_size=None, n_jobs=1)
+```
+
+| `test` | Test | Data |
+|---|---|---|
+| `"fisherz"` (default) | `FisherZ`: Fisher's z of the partial correlation, against the standard normal | Continuous |
+| `"chisq"` | `ChiSquare`: Pearson's chi-square, summed over the configurations of the conditioning set | Discrete |
+| `"gsq"` | `GSquare`: the G-test (likelihood ratio), likewise | Discrete |
+
+`alpha` is the significance level: a pair is independent when the p-value exceeds it, so a smaller `alpha` removes fewer edges. `max_cond_size` caps the levels, which bounds the number of tests at the price of extra edges. The tests of a level grow with the binomial coefficient of a variable's neighbours, so a variable that the tests keep adjacent to many others makes PC slow whatever the implementation: on `pathfinder`, whose hub has 62 states and keeps some seventy neighbours, the fourth level alone takes 23 million tests, and `pigs` needs 27 million at the fifth.
+
+The skeleton is PC-stable (Colombo and Maathuis, 2014): the neighbours of each variable are read at the start of each level and the edges found independent are removed together at its end, so the skeleton does not depend on the order of the columns. At each level every subset is tested, from both ends of the edge, and the nodes of all the subsets that separated the pair are kept (`separating_nodes` of the result); a triple is a collider only when its middle node is in none of them. With a perfect test this is the usual rule, since a non-collider lies in every set that separates the ends of its triple and a collider in none. On a sample, two colliders can claim the same edge in opposite directions; the first one oriented keeps it, visiting the triples by middle node and then by ends. These are the choices of causal-learn's `pc` with its defaults (`stable=True`, `uc_rule=0`, `uc_priority=2`), so the two return the same graph on the same tests, which `tests/constraint/test_causallearn.py` checks on 60 problems. They differ only where causal-learn's graph has a directed cycle, which a sample can bring about in two ways: its check for cycles in Meek's rules keeps an incomplete set of ancestors and lets some through, and it does not check the colliders at all, though three of them can orient the sides of a square that a fourth would close. causalbase skips a collider or a rule that would close a cycle with the edges already directed, and so never returns one.
+
+Fisher's z drops a conditioning variable that the others determine, from the partial correlation and from the count `|S|` in `sqrt(n - |S| - 3)`, so collinear data do not break it, and returns a p-value of 1 when the sample is too small to say anything (`n - |S| - 3 <= 0`) or a variable is constant. The discrete tests count only the configurations of the conditioning set that occur in the data. Each contributes `(r - 1)(c - 1)` degrees of freedom, with `r` and `c` the levels of the two variables seen in it, since an empty row or column of its table has no expected count to compare with; when no freedom is left, the p-value is 1.
+
+The tests are objects with a `pvalue(x, y, cond)` method, and `pc` takes any of them, as the score-based searches take any score:
+
+```python
+from causalbase.constraint import DSeparation, FisherZ, pc
+
+result = pc(FisherZ(data), alpha=0.01)
+result.cpdag, result.sepsets, result.n_tests
+pc(DSeparation(true_dag)).cpdag  # the oracle: the CPDAG of true_dag
+```
+
+`DSeparation` answers from a known DAG, which separates the algorithm from the noise of a sample; a test of one's own subclasses `CITest` and implements `test`.
+
+### How it is made fast
+
+The built-in tests run a whole level of the skeleton search in compiled code, with no call back to Python per test. The pairs of a level are spread over `n_jobs` threads, a few at a time since their cost varies widely, and each writes its outcome to a slot of its own, so the result is the same whatever the number of threads; edges are removed only once the level is done, as PC-stable requires anyway. Within a pair, the conditioning sets are visited in lexicographic order, in which consecutive sets share a prefix, and what the prefix fixes is kept: the rows of the Cholesky factor of the correlation block for Fisher's z, which works from the correlation matrix computed once, and the configuration index of every row for the discrete tests, which only add the variables that changed. The discrete tests count into a table indexed by configuration when it is small, and otherwise number the configurations that occur, through a lookup table that never needs clearing or, when there are too many to index, by sorting the rows. A pair is tested from both ends, and the upper end skips the sets made only of neighbours of the lower end, which the lower end tests: on `alarm` this saves about a third of the tests, and the results are those of testing every set from both ends.
+
+## CDNOD
+
+CD-NOD (Huang et al., JMLR 2020) learns from data whose causal mechanisms change between domains, sites, hospitals or over time. It adds a context variable C, the index of the domain or of the time, which stands for the unobserved factors that change, and runs PC over the variables and C together. A variable that stays dependent on C given every set of the others has a mechanism that changes with C, and keeps an edge to it; these are `changing_`. Nothing causes the context, so every edge at C is oriented out of it, and the changes orient edges that PC alone cannot: for `C -> x - y` with C and `y` apart, `x -> y` if `x` separates C from `y`, and `C -> x <- y` otherwise (the generalisation of invariance in the paper). Colliders and Meek's rules then orient the rest, as in PC.
+
+```python
+from causalbase import CDNOD
+
+model = CDNOD(alpha=0.05, test="fisherz").fit(X, c)  # c: the domain of each row
+model.changing_  # the variables whose mechanisms change with C
+model.cpdag_  # the graph over the variables of X
+model.augmented_cpdag_  # the same with C, its last node
+```
+
+`c` is an array with one value per row, or the name or position of a column of `X`, which is then taken out of the variables. The test runs on C as on any other variable. With the discrete tests each value of C is a level. With Fisher's z C is read as a number, so the test sees changes that are linear in it, which is any change when there are two domains; with several domains whose changes do not follow their numbering, a discrete test, or one variable per domain, suits it better. `cdnod(test, context=-1)` is the function behind the estimator, on a test whose data hold C as a column.
+
+The paper's third step, which orients the edges between two changing variables by the independence of their changes, needs kernel embeddings of the changing mechanisms and is not implemented (nor is it in causal-learn); those edges are oriented by the rules above only. As with PC, `tests/constraint/test_causallearn.py` checks that causal-learn's `cdnod` returns the same graph on the same problems, and the d-separation oracle that CD-NOD returns the class of the augmented DAG with every edge at C directed out of it.
