@@ -6,8 +6,13 @@ All notable changes to causalbase are listed here. The project follows [semantic
 
 ### Added
 
+- `causalbase.plot`, with matplotlib as the new `plot` extra (`pip install "causalbase[plot]"`). `plot_graph` draws a DAG, a CPDAG or a fitted estimator in layers, arcs that skip layers routed around the nodes, and, given the true network, colours each edge as correct, in the wrong direction, extra or missing, with the count of each in the legend. `plot_trace` draws the best score of one or more searches against time or iterations, and `layered_layout` gives the positions `plot_graph` uses.
+- `causalbase.metrics.fsim`, the fusion similarity of Puerta et al. (2021) between two DAGs, which counts the adjacencies their fusion adds to each and so measures how their conditional independences differ, with `smallest_fusion`, `fusion` and `minimal_imap` behind it. The value is exact: the fusion is the smallest over every order of the variables, where the original definition takes one heuristic order, which gives an upper bound. Pairs the search does not settle go to OR-Tools, the new `fusion` extra (`pip install "causalbase[fusion]"`); `exact=False` gives a fast upper bound, and each result carries a lower bound and the order.
+- `causalbase.metrics.compare_edges` and `EdgeComparison`: the edges of a learned graph sorted into correct, misoriented, extra and missing, one entry per pair that `shd` counts.
+- `DAG.to_dot`, `PDAG.to_dot`, `DAG.to_networkx` and `PDAG.to_networkx`, to hand a graph to Graphviz or networkx.
 - `criterion="bds"` in every estimator and in `make_score`, for `BDeuScore(sparse=True)`, with either structure prior.
 - `polish="xges"` in `flop` and `FLOP`: every local search ends with XGES from its network, as in `OrderSearch`, and the polished networks are the ones compared and kicked; `"none"`, the default, is FLOP as published.
+- The examples draw their figures, and three are new: the exact optimum against a search over orders, non-Gaussian data with RCD, and the choice of score.
 
 ### Fixed
 

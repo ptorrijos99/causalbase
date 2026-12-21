@@ -1,6 +1,6 @@
 # Install
 
-causalbase needs Python 3.10 or later. pip installs NumPy, pandas and Numba with it, which is all the estimators and the bundled networks need.
+causalbase needs Python 3.10 or later. pip installs NumPy, SciPy, pandas and Numba with it, which is all the estimators and the bundled networks need.
 
 ## From PyPI
 
@@ -8,10 +8,22 @@ causalbase needs Python 3.10 or later. pip installs NumPy, pandas and Numba with
 pip install causalbase
 ```
 
+The figures of `causalbase.plot` need matplotlib, which the `plot` extra installs:
+
+```bash
+pip install "causalbase[plot]"
+```
+
 The integer program that `ExactSearch` runs under a parent limit needs SCIP, through PySCIPOpt, which the `exact` extra installs:
 
 ```bash
 pip install "causalbase[exact]"
+```
+
+The fusion similarity `fsim` and `smallest_fusion` are exact on most pairs of graphs without anything else; the pairs their search leaves open go to a constraint solver, OR-Tools, which the `fusion` extra installs:
+
+```bash
+pip install "causalbase[fusion]"
 ```
 
 scikit-learn is not a dependency. The estimators follow its conventions on their own, so `clone`, `GridSearchCV` and pipelines work once it is installed.

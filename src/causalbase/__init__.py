@@ -12,13 +12,13 @@ Seven estimators cover the common cases:
 * :class:`RCD` learns a linear non-Gaussian model from continuous data through
   its higher-order cumulants, with HC-LiNGAM and HC among its settings.
 
-Each score-based estimator takes any of the four scores by name
-(``criterion``): BDeu or BIC on discrete data, the Gaussian BIC or BGe on
+Each score-based estimator takes any of the five scores by name
+(``criterion``): BDeu, BDs or BIC on discrete data, the Gaussian BIC or BGe on
 continuous data. All of them follow scikit-learn's conventions:
 hyperparameters go to the constructor, ``fit`` learns, and results end in an
 underscore. The function behind each score-based estimator, which takes a
 score object and returns a :class:`~causalbase.search.SearchResult`, is in its
-subpackage. Federated
+subpackage, and :mod:`causalbase.plot` draws what they learn. Federated
 learning over data held by several sites lives in the ``fedcausal`` package,
 which builds on this one.
 """

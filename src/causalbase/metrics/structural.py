@@ -9,12 +9,14 @@
 * :func:`shd_skeleton` compares adjacencies, ignoring direction.
 * :func:`edge_scores` gives precision, recall and F1: ``1.0`` when both edge
   sets are empty, ``0.0`` when only one is.
+* :func:`compare_edges` lists the pairs behind :func:`shd`: the edges two
+  graphs share, orient differently, or only one of them has.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -26,7 +28,103 @@ if TYPE_CHECKING:
     from causalbase.graph.dag import DAG
     from causalbase.graph.pdag import PDAG
 
-__all__ = ["EdgeScores", "shd", "shd_skeleton", "smhd", "smhd_graphs", "edge_scores"]
+__all__ = [
+    "EdgeComparison",
+    "EdgeScores",
+    "compare_edges",
+    "edge_scores",
+    "shd",
+    "shd_skeleton",
+    "smhd",
+    "smhd_graphs",
+]
+
+
+class EdgeComparison(NamedTuple):
+    """The edges of a learned graph against the true one, as :func:`compare_edges` sorts them.
+
+    Each field is a sorted list of node pairs ``(u, v)``: ``u -> v`` for a
+    directed edge, ``u < v`` for an undirected one.
+
+    Attributes
+    ----------
+    correct : list of tuple of int
+        Edges of the learned graph marked as in the true one.
+    misoriented : list of tuple of int
+        Edges of the learned graph between adjacent nodes of the true one but
+        marked differently (reversed, or directed in one graph and undirected
+        in the other), as the learned graph has them.
+    extra : list of tuple of int
+        Edges of the learned graph between nodes the true one does not join.
+    missing : list of tuple of int
+        Edges of the true graph between nodes the learned one does not join,
+        as the true graph has them.
+    """
+
+    correct: list[tuple[int, int]]
+    misoriented: list[tuple[int, int]]
+    extra: list[tuple[int, int]]
+    missing: list[tuple[int, int]]
+
+
+def _marked(g: DAG | PDAG) -> dict[tuple[int, int], tuple[int, int]]:
+    """Map each adjacent pair ``(min, max)`` of `g` to the edge between its two nodes."""
+    edges = g.directed_edges() if hasattr(g, "directed_edges") else g.edges()
+    marked = {(min(u, v), max(u, v)): (u, v) for u, v in edges}
+    for u, v in getattr(g, "undirected_edges", list)():
+        marked[(u, v)] = (u, v)
+    return marked
+
+
+def compare_edges(true: DAG | PDAG, est: DAG | PDAG) -> EdgeComparison:
+    """Sort the edges of `est` and `true` into correct, misoriented, extra and missing.
+
+    The graphs are compared as given, edge mark by edge mark, as :func:`shd`
+    compares them: pass the true CPDAG
+    (:func:`~causalbase.graph.dag_to_cpdag`) to judge an equivalence class.
+
+    Parameters
+    ----------
+    true : DAG or PDAG
+        The true graph.
+    est : DAG or PDAG
+        The learned graph, with the same `num_nodes`.
+
+    Returns
+    -------
+    EdgeComparison
+        The four lists. The last three hold one entry per pair that
+        :func:`shd` counts, so their lengths add up to ``shd(true, est)``.
+
+    Raises
+    ------
+    ValueError
+        If the graphs have a different number of nodes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import compare_edges
+    >>> true = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> compare_edges(true, DAG.from_edges(3, [(0, 1), (2, 1), (0, 2)]))
+    EdgeComparison(correct=[(0, 1)], misoriented=[(2, 1)], extra=[(0, 2)], missing=[])
+    """
+    if true.num_nodes != est.num_nodes:
+        raise ValueError(f"node count mismatch: {true.num_nodes} != {est.num_nodes}")
+    a_true, a_est = true.adjacency(), est.adjacency()
+    in_true, in_est = _marked(true), _marked(est)
+    out = EdgeComparison([], [], [], [])
+    for pair, edge in in_est.items():
+        if pair not in in_true:
+            out.extra.append(edge)
+        elif (a_true[pair] == a_est[pair]) and (a_true[pair[::-1]] == a_est[pair[::-1]]):
+            out.correct.append(edge)
+        else:
+            out.misoriented.append(edge)
+    out.missing.extend(edge for pair, edge in in_true.items() if pair not in in_est)
+    for field in out:
+        field.sort()
+    return out
 
 
 @dataclass(frozen=True, slots=True)

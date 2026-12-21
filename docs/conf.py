@@ -38,6 +38,7 @@ extensions = [
 
 templates_path = ["_templates"]
 exclude_patterns = ["_build", "_templates", "superpowers", "Thumbs.db", ".DS_Store"]
+html_static_path = ["_static"]
 
 # -- Autodoc / numpydoc -----------------------------------------------------
 
@@ -48,12 +49,13 @@ autodoc_default_options = {
 }
 autodoc_typehints = "none"
 autosummary_generate = True
-# ges and GES, flop and FLOP would share one stub file on a case-insensitive
-# file system.
+# ges and GES, flop and FLOP, rcd and RCD would share one stub file on a
+# case-insensitive file system.
 autosummary_filename_map = {
     "causalbase.search.ges": "causalbase.search.ges_function",
     "causalbase.search.xges": "causalbase.search.xges_function",
     "causalbase.order.flop": "causalbase.order.flop_function",
+    "causalbase.lingam.rcd": "causalbase.lingam.rcd_function",
 }
 
 # numpydoc would otherwise emit a second, undocumented entry for every class
@@ -79,8 +81,14 @@ sphinx_gallery_conf = {
     "remove_config_comments": True,
     "show_signature": False,
     "download_all_examples": False,
-    # The examples draw no figures.
-    "image_scrapers": (),
+    # Each page of the API reference lists the examples that use what it documents.
+    "doc_module": ("causalbase",),
+    "backreferences_dir": "generated/backreferences",
+    "image_scrapers": ("matplotlib",),
+    # The axes a plotting call returns are drawn, not printed.
+    "ignore_repr_types": r"matplotlib[\.\w]*",
+    # A second image at twice the resolution, for high-density screens.
+    "image_srcset": ["2x"],
 }
 
 # -- HTML -------------------------------------------------------------------

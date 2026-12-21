@@ -6,7 +6,7 @@ causalbase learns the structure of Bayesian networks from data. It has seven est
 
 | Estimator | Data | Returns |
 |---|---|---|
-| {class}`~causalbase.search.GES` | Discrete (BDeu, BIC) or continuous (Gaussian BIC, BGe) | The equivalence class, by greedy equivalence search |
+| {class}`~causalbase.search.GES` | Discrete (BDeu, BDs, BIC) or continuous (Gaussian BIC, BGe) | The equivalence class, by greedy equivalence search |
 | {class}`~causalbase.search.XGES` | The same | The equivalence class, by a search that also deletes and reverses edges |
 | {class}`~causalbase.order.OrderSearch` | The same | A DAG, by iterated local search over variable orders |
 | {class}`~causalbase.order.FLOP` | The same | A DAG, by FLOP's search over orders |
@@ -17,9 +17,17 @@ causalbase learns the structure of Bayesian networks from data. It has seven est
 ```python
 from causalbase import GES
 from causalbase.datasets import load_alarm
+from causalbase.plot import plot_graph
 
-model = GES().fit(load_alarm().data)
-model.adjacency_
+bundle = load_alarm()
+model = GES().fit(bundle.data)
+plot_graph(model, truth=bundle.truth)
+```
+
+```{image} _static/readme_graph.png
+:alt: A learned network with each edge coloured against the true one
+:width: 720px
+:align: center
 ```
 
 Learning across sites that cannot share their data is the job of [fedcausal](https://github.com/ptorrijos99/fedcausal), which is built on causalbase.
@@ -52,7 +60,7 @@ Parameters, attributes and methods of every class and function.
 :link: auto_examples/index
 :link-type: doc
 
-Scripts that run on the bundled networks.
+Seven worked examples, each with its figures.
 :::
 ::::
 

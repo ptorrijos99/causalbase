@@ -69,9 +69,18 @@ dev = [
   "mypy>=1.10,<3",
   "pandas-stubs>=2.0",
   "pre-commit",
+  # causalbase.plot and the graphs' to_networkx, so that their tests run.
+  "matplotlib>=3.7",
+  "networkx>=3",
+  # The solver of the fusion metrics, so that the tests that reach it run.
+  "ortools>=9.10",
 ]
 # The ILP of causalbase.exact under a parent limit.
 exact = ["pyscipopt>=5"]
+# The solver behind the exact fusion metrics, for the pairs the search leaves open.
+fusion = ["ortools>=9.10"]
+# The figures of causalbase.plot.
+plot = ["matplotlib>=3.7"]
 docs = [
   "sphinx>=7",
   "pydata-sphinx-theme>=0.15",
@@ -80,8 +89,8 @@ docs = [
   "sphinx-design>=0.5",
   "myst-parser>=2",
   "sphinx-copybutton>=0.5",
-  # sphinx-gallery imports it even when no example draws a figure.
-  "matplotlib",
+  # The examples draw their figures with causalbase.plot.
+  "matplotlib>=3.7",
 ]
 [tool.hatch.version]
 path = "src/causalbase/__init__.py"
@@ -116,8 +125,8 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-# numba and llvmlite ship no type stubs; scikit-learn and pyscipopt are optional and untyped.
-module = ["llvmlite.*", "numba.*", "pyscipopt.*", "sklearn.*"]
+# numba and llvmlite ship no type stubs; scikit-learn, pyscipopt and OR-Tools are optional and untyped.
+module = ["llvmlite.*", "networkx.*", "numba.*", "ortools.*", "pyscipopt.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -125,6 +134,7 @@ ignore_missing_imports = true
 # other modules listed keep their numba kernels next to the Python code that calls them.
 module = [
     "causalbase.*._kernels",
+    "causalbase.metrics._fusion_kernels",
     "causalbase.exact.dp",
     "causalbase.exact.ilp",
     "causalbase.scores._compiled",

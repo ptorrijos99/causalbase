@@ -1,8 +1,18 @@
 """Evaluation metrics for learned causal structures."""
 
+from causalbase.metrics.independence import (
+    FsimResult,
+    FusionResult,
+    fsim,
+    fusion,
+    minimal_imap,
+    smallest_fusion,
+)
 from causalbase.metrics.record import graph_record
 from causalbase.metrics.structural import (
+    EdgeComparison,
     EdgeScores,
+    compare_edges,
     edge_scores,
     shd,
     shd_skeleton,
@@ -11,11 +21,19 @@ from causalbase.metrics.structural import (
 )
 
 __all__ = [
+    "EdgeComparison",
     "EdgeScores",
+    "FsimResult",
+    "FusionResult",
+    "compare_edges",
     "edge_scores",
+    "fsim",
+    "fusion",
     "graph_record",
+    "minimal_imap",
     "shd",
     "shd_skeleton",
+    "smallest_fusion",
     "smhd",
     "smhd_graphs",
 ]

@@ -17,3 +17,7 @@
    {%- endfor %}
    {% endif %}
    {% endblock %}
+
+.. minigallery:: {{ module }}.{{ objname }} causalbase.{{ objname }}
+   :add-heading: Examples
+   :heading-level: -

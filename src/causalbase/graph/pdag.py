@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from causalbase.graph._export import to_dot, to_networkx
 from causalbase.graph._kernels import (
     complete_marks,
     consistent_extension,
@@ -14,6 +15,8 @@ from causalbase.graph._kernels import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import numpy.typing as npt
 
     from causalbase.graph.dag import DAG
@@ -334,6 +337,50 @@ class PDAG:
         if self._nbr is not None and self._deg is not None:
             clone._nbr, clone._deg = self._nbr.copy(), self._deg.copy()
         return clone
+
+    def to_dot(self, names: Sequence[str] | None = None) -> str:
+        """Return the graph in Graphviz's DOT language.
+
+        Parameters
+        ----------
+        names : sequence of str, optional
+            A label per node; the node indices by default.
+
+        Returns
+        -------
+        str
+            A ``digraph`` in which an undirected edge is drawn without
+            arrowheads (``dir=none``), ready for ``dot -Tsvg``.
+
+        Raises
+        ------
+        ValueError
+            If `names` does not have one entry per node.
+        """
+        return to_dot(self.num_nodes, self.directed_edges(), self.undirected_edges(), names)
+
+    def to_networkx(self, names: Sequence[str] | None = None) -> Any:
+        """Return the graph as a ``networkx.DiGraph``.
+
+        Parameters
+        ----------
+        names : sequence of str, optional
+            The node labels; the node indices by default.
+
+        Returns
+        -------
+        networkx.DiGraph
+            A directed edge is an arc with ``directed=True``; an undirected
+            edge is a pair of opposite arcs with ``directed=False``.
+
+        Raises
+        ------
+        ImportError
+            If networkx is not installed.
+        ValueError
+            If `names` does not have one entry per node.
+        """
+        return to_networkx(self.num_nodes, self.directed_edges(), self.undirected_edges(), names)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PDAG):

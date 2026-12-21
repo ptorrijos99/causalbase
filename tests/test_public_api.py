@@ -18,6 +18,7 @@ SUBPACKAGES = [
     "causalbase.lingam",
     "causalbase.metrics",
     "causalbase.order",
+    "causalbase.plot",
     "causalbase.scores",
     "causalbase.search",
 ]

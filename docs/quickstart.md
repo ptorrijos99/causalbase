@@ -30,9 +30,36 @@ edge_scores(bundle.truth, model.dag_).f1_skel
 
 `bundle.truth` is already indexed like the data's columns. To compare against a network of your own, load it with `causalbase.io.load_xbif` and re-index it onto the data's column order first. Since `dag_` is one member of an equivalence class, comparing CPDAGs, `shd(dag_to_cpdag(bundle.truth), model.cpdag_)`, does not depend on which member the search returned.
 
+The fusion similarity compares the conditional independences of two DAGs instead of their edges: it counts the adjacencies that the smallest DAG stating only independences of both adds to each of them, so it is zero for two members of the same class and grows with the independences only one states.
+
+```python
+from causalbase.metrics import fsim
+
+fsim(bundle.truth, model.dag_).value
+```
+
+The value is exact, over every order of the variables. On pairs of sparse graphs of a few dozen variables it takes milliseconds; the pairs that a bounded search does not settle go to a constraint solver, which the `fusion` extra installs, and `fsim(..., exact=False)` gives a fast upper bound without it.
+
+## See it
+
+`plot_graph` draws the learned graph in layers, every arrow pointing down, an edge the data cannot orient without an arrowhead. Given the true network it colours each edge: blue if it is right, yellow if it is in the wrong direction, red if it should not be there, and dashed grey if it is missing.
+
+```python
+from causalbase.plot import plot_graph
+
+plot_graph(model, truth=bundle.truth)
+```
+
+```{image} _static/readme_graph.png
+:alt: A learned network with each edge coloured against the true one
+:width: 640px
+```
+
+`plot_trace` draws the best score of one or more searches over time, and `DAG.to_dot` and `PDAG.to_dot` write a graph for Graphviz. The figures need matplotlib (`pip install "causalbase[plot]"`).
+
 ## Other searches
 
-`XGES` takes the options of `GES` and searches the same space with deletions and reversals as well. The searches over orders, over DAGs and the exact search take categorical data and return one DAG:
+`XGES` takes the options of `GES` and searches the same space with deletions and reversals as well. The searches over orders, over DAGs and the exact search return one DAG:
 
 ```python
 from causalbase import ExactSearch, HillClimbing, OrderSearch

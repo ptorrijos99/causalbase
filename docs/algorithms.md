@@ -10,9 +10,12 @@ The six score-based estimators share one interface. Each takes the parameters of
 
 All the searches maximise a decomposable score, a sum of one term per node that depends on the node and its parents (a family). On categorical data the default is BDeu, the log marginal likelihood of the data under a Dirichlet prior of equivalent sample size `ess` spread uniformly over the cells of each family. `BICScore` is the penalised log likelihood. On continuous data, `GaussianBICScore` is the BIC of a linear Gaussian model, and `BGeScore` the Bayesian marginal likelihood of the same model under a normal-Wishart prior (Geiger and Heckerman, 1994, with the corrections of Kuipers, Moffa and Heckerman, 2014), the Gaussian counterpart of BDeu: Markov equivalent DAGs score the same. Both are computed from the covariance matrix.
 
+BDs (Scutari, 2016), `criterion="bds"` or `BDeuScore(sparse=True)`, spreads the equivalent sample size of BDeu over the parent configurations that appear in the data only, instead of over all of them; with every configuration observed it is BDeu. It is not score-equivalent, since two DAGs of one equivalence class can leave different configurations unobserved, so a step of GES or XGES may claim a gain that the class does not have. Their climbs, and the forced deletions of XGES, therefore stop if they come back to a graph they have left; the check is made only for scores whose `score_equivalent` attribute is false, which are BDs and, by default, any score written on `FamilyScore`. The searches over DAGs and over orders score DAGs directly and need no such check.
+
 | `criterion` | Score | Data | Parameters |
 |---|---|---|---|
 | `"bdeu"` | `BDeuScore` | Categorical | `ess`, the equivalent sample size; `prior` |
+| `"bds"` | `BDeuScore(sparse=True)` | Categorical | As BDeu |
 | `"bic"` | `BICScore` | Categorical | `penalty_discount` |
 | `"gaussian_bic"` | `GaussianBICScore` | Continuous | `penalty_discount` |
 | `"bge"` | `BGeScore` | Continuous | `ess` as `alpha_mu`, the equivalent sample size of the prior on the mean; `alpha_w` |
@@ -56,10 +59,10 @@ GES(
 
 | Option | Default | What it does |
 |---|---|---|
-| `criterion` | `"bdeu"` | The score. `"bdeu"` and `"bic"` take categorical data; `"gaussian_bic"` and `"bge"` take continuous data and score a linear Gaussian model from its covariance matrix. |
+| `criterion` | `"bdeu"` | The score. `"bdeu"`, `"bds"` and `"bic"` take categorical data; `"gaussian_bic"` and `"bge"` take continuous data and score a linear Gaussian model from its covariance matrix. |
 | `ess` | `1.0` | Equivalent sample size of the BDeu score, or of BGe's prior on the mean. Larger values favour denser graphs. |
 | `expected_parents` | `1.0` | Structure prior, added to any criterion: each of the `m = n_vars - 1` possible parents of a node is present with probability `expected_parents / m`, capped at one half. `None` is the uniform prior, the plain score. |
-| `prior` | `"bernoulli"` | Which structure prior. `"tetrad"`, for BDeu only, is Tetrad 7.6.5's, `k log p + (m - k) log(1 - p)` with `p = expected_parents / m` and `m = n_rows - 1`: the same Bernoulli prior with the number of rows in place of the number of variables, so `score_` is Tetrad's value. GES searches it through the Bernoulli BDeu with that `p`, which ranks the families of a node the same way. |
+| `prior` | `"bernoulli"` | Which structure prior. `"tetrad"`, for BDeu and BDs only, is Tetrad 7.6.5's, `k log p + (m - k) log(1 - p)` with `p = expected_parents / m` and `m = n_rows - 1`: the same Bernoulli prior with the number of rows in place of the number of variables, so `score_` is Tetrad's value. GES searches it through the Bernoulli BDeu with that `p`, which ranks the families of a node the same way. |
 | `penalty_discount` | `1.0` | Multiplier of the penalty of the two BIC scores, `log(n) / 2` per free parameter. |
 | `alpha_w` | `None` | Degrees of freedom of BGe's Wishart prior; `None` is `n_vars + 2`. |
 | `max_parents` | `None` | Most parents an Insert may give a node. |

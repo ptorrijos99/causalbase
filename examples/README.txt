@@ -2,4 +2,5 @@ Examples
 ========
 
 Every script runs with no setup: they use the networks bundled in
-``causalbase.datasets`` or generate their own data.
+``causalbase.datasets`` or simulate their own data, and draw their figures
+with ``causalbase.plot`` (``pip install "causalbase[plot]"``).

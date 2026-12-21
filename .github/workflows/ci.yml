@@ -68,8 +68,10 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -e .
+      - run: pip install -e ".[plot]"
       - run: for f in examples/*.py; do python "$f" || exit 1; done
+        env:
+          MPLBACKEND: Agg
 
   docs:
     runs-on: ubuntu-latest

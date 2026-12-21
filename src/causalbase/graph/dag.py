@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import heapq
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from causalbase.exceptions import CycleError
+from causalbase.graph._export import to_dot, to_networkx
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     import numpy.typing as npt
 
@@ -231,6 +232,59 @@ class DAG:
         clone._children = [set(c) for c in self._children]
         clone.num_edges = self.num_edges
         return clone
+
+    def to_dot(self, names: Sequence[str] | None = None) -> str:
+        """Return the graph in Graphviz's DOT language.
+
+        Parameters
+        ----------
+        names : sequence of str, optional
+            A label per node; the node indices by default.
+
+        Returns
+        -------
+        str
+            A ``digraph``, ready for ``dot -Tsvg`` or any Graphviz viewer.
+
+        Raises
+        ------
+        ValueError
+            If `names` does not have one entry per node.
+
+        Examples
+        --------
+        >>> print(DAG.from_edges(2, [(0, 1)]).to_dot(names=["Rain", "Wet"]))
+        digraph {
+            "Rain";
+            "Wet";
+            "Rain" -> "Wet";
+        }
+        <BLANKLINE>
+        """
+        return to_dot(self.num_nodes, self.edges(), [], names)
+
+    def to_networkx(self, names: Sequence[str] | None = None) -> Any:
+        """Return the graph as a ``networkx.DiGraph``.
+
+        Parameters
+        ----------
+        names : sequence of str, optional
+            The node labels; the node indices by default.
+
+        Returns
+        -------
+        networkx.DiGraph
+            The same nodes and arcs; every arc has ``directed=True``, as in
+            :meth:`PDAG.to_networkx`.
+
+        Raises
+        ------
+        ImportError
+            If networkx is not installed.
+        ValueError
+            If `names` does not have one entry per node.
+        """
+        return to_networkx(self.num_nodes, self.edges(), [], names)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, DAG):
