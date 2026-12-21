@@ -7,7 +7,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24594415.svg)](https://doi.org/10.5281/zenodo.24594415)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/ptorrijos99/causalbase/blob/main/LICENSE)
 
-causalbase learns the structure of Bayesian networks from data. GES and XGES return the Markov equivalence class of the network; the searches over variable orders and over DAGs, and the exact search, return a single DAG; RCD returns the causal order and coefficients of a linear model with non-Gaussian noise, found from the higher-order cumulants of continuous data. Scores and graph routines are compiled with Numba, so GES learns a network of a thousand variables in seconds.
+causalbase learns the structure of Bayesian networks from data. GES and XGES return the Markov equivalence class of the network; the searches over variable orders and over DAGs, and the exact search, return a single DAG; RCD returns the causal order and coefficients of a linear model with non-Gaussian noise, found from the higher-order cumulants of continuous data; PC and CD-NOD learn the equivalence class from conditional independence tests, the second from data whose mechanisms change between domains or over time. Scores and graph routines are compiled with Numba, so GES learns a network of a thousand variables in seconds.
 
 | Estimator | Data | Search |
 |---|---|---|
@@ -18,8 +18,10 @@ causalbase learns the structure of Bayesian networks from data. GES and XGES ret
 | `HillClimbing` | The same | Hill climbing or tabu search over DAGs, with restarts |
 | `ExactSearch` | The same | The network of highest score, by dynamic programming, or the best one under a parent limit, by integer programming |
 | `RCD` | Continuous, linear with non-Gaussian noise | The causal order from higher-order cumulants, then the coefficients by adaptive lasso; HC-LiNGAM and HC (Chen et al., 2025) are among its settings |
+| `PC` | Continuous (Fisher's z) or discrete (chi-square, G-test) | The PC algorithm, order-independent (PC-stable): edges removed by conditional independence tests, then colliders and Meek's rules |
+| `CDNOD` | The same, plus a domain, site or time index | CD-NOD (Huang et al., 2020): PC over the variables and the index, which also finds the variables whose mechanisms change with it |
 
-Every estimator follows scikit-learn's conventions (hyperparameters in the constructor, `fit` to learn, results ending in an underscore) without depending on it, so `clone`, `GridSearchCV` and pipelines work, and `score(X)` is the log likelihood of held-out rows. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces. Every estimator but RCD takes the score by name, `criterion="bdeu"` (the default), `"bic"`, `"gaussian_bic"` or `"bge"`, with the same score parameters, `fit(X, initial_graph=None)` and `n_jobs`.
+Every estimator follows scikit-learn's conventions (hyperparameters in the constructor, `fit` to learn, results ending in an underscore) without depending on it, so `clone`, `GridSearchCV` and pipelines work, and `score(X)` is the log likelihood of held-out rows. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces. Every score-based estimator takes the score by name, `criterion="bdeu"` (the default), `"bic"`, `"gaussian_bic"` or `"bge"`, with the same score parameters, `fit(X, initial_graph=None)` and `n_jobs`.
 
 ## Installation
 

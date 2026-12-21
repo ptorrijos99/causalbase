@@ -1,6 +1,6 @@
 """Bayesian network structure learning and causal discovery.
 
-Seven estimators cover the common cases:
+Nine estimators cover the common cases:
 
 * :class:`GES` learns a causal structure, and :class:`XGES` does so with a
   search that removes edges as it goes.
@@ -11,6 +11,9 @@ Seven estimators cover the common cases:
   restarts, and :class:`ExactSearch` finds the network of highest score.
 * :class:`RCD` learns a linear non-Gaussian model from continuous data through
   its higher-order cumulants, with HC-LiNGAM and HC among its settings.
+* :class:`PC` learns a causal structure from conditional independence
+  tests, and :class:`CDNOD` from data whose causal mechanisms change between
+  domains, sites or over time.
 
 Each score-based estimator takes any of the four scores by name
 (``criterion``): BDeu or BIC on discrete data, the Gaussian BIC or BGe on
@@ -18,7 +21,8 @@ continuous data. All of them follow scikit-learn's conventions:
 hyperparameters go to the constructor, ``fit`` learns, and results end in an
 underscore. The function behind each score-based estimator, which takes a
 score object and returns a :class:`~causalbase.search.SearchResult`, is in its
-subpackage. Federated
+subpackage; PC and CD-NOD take a conditional independence test instead, from
+:mod:`causalbase.constraint`. Federated
 learning over data held by several sites lives in the ``fedcausal`` package,
 which builds on this one.
 """
@@ -29,6 +33,7 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from causalbase.constraint import CDNOD, PC
     from causalbase.exact import ExactSearch
     from causalbase.graph import DAG, PDAG
     from causalbase.lingam import RCD
@@ -38,9 +43,11 @@ if TYPE_CHECKING:
 __version__ = "0.3.0"
 
 __all__ = [
+    "CDNOD",
     "DAG",
     "FLOP",
     "GES",
+    "PC",
     "PDAG",
     "RCD",
     "XGES",
@@ -62,6 +69,8 @@ _HOMES = {
     "FLOP": "causalbase.order",
     "ExactSearch": "causalbase.exact",
     "RCD": "causalbase.lingam",
+    "PC": "causalbase.constraint",
+    "CDNOD": "causalbase.constraint",
 }
 
 

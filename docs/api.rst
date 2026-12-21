@@ -28,10 +28,12 @@ Estimators
 
 Every estimator is importable from ``causalbase`` itself. Hyperparameters go
 to the constructor, :meth:`fit` learns, and the results end in an underscore.
-They share one interface: the score's parameters first (``criterion``
-names the score), ``n_jobs`` last, ``fit(X, initial_graph=None)``, and the
-same results. Each runs a function of its subpackage, listed below, which
-returns a :class:`~causalbase.search.SearchResult`.
+The score-based ones share one interface: the score's parameters first
+(``criterion`` names the score), ``n_jobs`` last, ``fit(X, initial_graph=None)``,
+and the same results. Each runs a function of its subpackage, listed below,
+which returns a :class:`~causalbase.search.SearchResult`. :class:`~causalbase.constraint.PC`
+and :class:`~causalbase.constraint.CDNOD` take a conditional independence test
+by name instead (``test``) and a significance level (``alpha``).
 
 .. currentmodule:: causalbase
 
@@ -46,6 +48,8 @@ returns a :class:`~causalbase.search.SearchResult`.
    search.HillClimbing
    exact.ExactSearch
    lingam.RCD
+   constraint.PC
+   constraint.CDNOD
 
 Search functions
 ================
@@ -115,6 +119,35 @@ the same names.
    :template: class.rst
 
    lingam.RCDResult
+
+Constraint-based search
+=======================
+
+The functions behind :class:`~causalbase.constraint.PC` and
+:class:`~causalbase.constraint.CDNOD`, and the conditional independence tests
+they take. ``CITest`` is the interface a test of one's own implements;
+``make_ci_test`` builds a test by the names in ``CI_TESTS``.
+
+.. autosummary::
+   :toctree: generated/
+   :template: function.rst
+
+   constraint.pc
+   constraint.cdnod
+   constraint.make_ci_test
+
+.. autosummary::
+   :toctree: generated/
+   :template: class.rst
+
+   constraint.PCResult
+   constraint.CDNODResult
+   constraint.CITest
+   constraint.CITestResult
+   constraint.FisherZ
+   constraint.ChiSquare
+   constraint.GSquare
+   constraint.DSeparation
 
 Scores
 ======

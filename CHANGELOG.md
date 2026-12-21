@@ -2,6 +2,17 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
+## Unreleased
+
+Constraint-based causal discovery: conditional independence tests, PC and CD-NOD.
+
+### Added
+
+- `causalbase.constraint`, with the conditional independence tests `FisherZ` (continuous data), `ChiSquare` and `GSquare` (discrete data) and `DSeparation`, the oracle of a known DAG, each with `test(x, y, cond)` and `pvalue(x, y, cond)`; `make_ci_test` builds them by name. Fisher's z drops a conditioning variable the others determine instead of failing on a singular matrix. The discrete tests sum over the configurations of the conditioning set that occur in the data, and give each the degrees of freedom of the levels it shows.
+- `PC`, also importable from `causalbase`, and the function behind it, `pc(test, alpha, max_cond_size)`: the PC algorithm with an order-independent skeleton (PC-stable), colliders from the separating sets and Meek's rules, returning the CPDAG, the separating sets and the number of tests in a `PCResult`. Each level of the skeleton search runs in compiled code over `n_jobs` threads, with the same result for any number of them.
+- `CDNOD` and `cdnod`: CD-NOD (Huang et al., JMLR 2020) for data whose mechanisms change between domains, sites or over time. The context is passed to `fit(X, c)` as an array or as a column of `X`; it is never a child, `changing_` lists the variables whose mechanisms change with it, and `cpdag_` and `augmented_cpdag_` are the graph without and with it.
+- Both return the graph causal-learn's `pc` and `cdnod` return with their defaults on the same tests, which the tests check on 60 problems, except where causal-learn's graph has a directed cycle, from a collider or from a Meek rule it does not check well enough; `PC` and `CDNOD` skip any orientation that would close one. On one thread and networks of 37 to 223 variables they run 20 to 60 times faster than causal-learn with the chi-square test and 150 to 400 times faster with Fisher's z, PC and CD-NOD alike (see the benchmarks).
+
 ## 0.3.0 (2026-12-03)
 
 The order searches end each local search with XGES by default, as the published ILS-GES does, so their results change; BDs joins the discrete scores, and GES and XGES stop on scores that are not score-equivalent.
