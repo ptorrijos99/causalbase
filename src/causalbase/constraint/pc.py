@@ -391,6 +391,18 @@ def cdnod(
     variables by the independence of their changes, needs kernel embeddings of
     the changing mechanisms and is not implemented; causal-learn does not
     implement it either. Those edges are oriented by the rules above only.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.constraint import FisherZ, cdnod
+    >>> rng = np.random.default_rng(0)
+    >>> c = np.repeat([0.0, 1.0], 1000)
+    >>> x0 = rng.normal(size=2000) + 2.0 * c  # its mechanism changes with c
+    >>> x1 = 0.8 * x0 + rng.normal(size=2000)
+    >>> result = cdnod(FisherZ(np.column_stack([x0, x1, c])))
+    >>> result.changing, result.cpdag.directed_edges()
+    ((0,), [(0, 1), (2, 0)])
     """
     _check_args(alpha, max_cond_size)
     n = test.n_vars

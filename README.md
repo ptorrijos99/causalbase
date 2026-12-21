@@ -35,7 +35,7 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge and the choice of score.
+Every distinct value of a column is a level, so a numeric column is read as categories; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, and PC and CD-NOD on data from several regions.
 
 ## The estimators
 
@@ -68,7 +68,7 @@ Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 sam
 
 ## Speed
 
-GES counts in compiled code, checks paths and completes the CPDAG over neighbour lists, and re-scores after each step only the part of the graph the step changed. On a laptop it learns `andes` (223 variables, 5000 rows) in under half a second and `munin` (1041 variables) in about 4 s; causal-learn's GES takes 53 s on `alarm` and does not finish `andes` in half an hour. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, for every estimator.
+GES counts in compiled code, checks paths and completes the CPDAG over neighbour lists, and re-scores after each step only the part of the graph the step changed. On a laptop it learns `andes` (223 variables, 5000 rows) in under half a second and `munin` (1041 variables) in about 4 s; causal-learn's GES takes 53 s on `alarm` and does not finish `andes` in half an hour. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, for every estimator.
 
 ## Documentation
 

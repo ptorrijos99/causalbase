@@ -62,7 +62,7 @@ Parameters, attributes and methods of every class and function.
 :link: auto_examples/index
 :link-type: doc
 
-Seven worked examples, each with its figures.
+Eight worked examples, each with its figures.
 :::
 ::::
 

@@ -111,6 +111,27 @@ class CITest:
         Number of variables.
     names : tuple of str
         Their names.
+
+    Examples
+    --------
+    A test of one's own sets `n_vars` and `names` and implements :meth:`test`.
+    This one is Spearman's partial correlation, Fisher's z on the ranks, which
+    sees any monotone dependence:
+
+    >>> import numpy as np
+    >>> from scipy.stats import rankdata
+    >>> from causalbase.constraint import CITest, FisherZ, pc
+    >>> class Spearman(CITest):
+    ...     def __init__(self, data):
+    ...         self._ranks = FisherZ(np.apply_along_axis(rankdata, 0, data))
+    ...         self.n_vars, self.names = self._ranks.n_vars, self._ranks.names
+    ...
+    ...     def test(self, x, y, cond=()):
+    ...         return self._ranks.test(x, y, cond)
+    >>> data = np.random.default_rng(0).normal(size=(500, 3))
+    >>> data[:, 2] += np.exp(2 * data[:, 0])
+    >>> pc(Spearman(data)).cpdag.undirected_edges()
+    [(0, 2)]
     """
 
     n_vars: int
@@ -362,6 +383,16 @@ class GSquare(ChiSquare):
     n_jobs : int, default=1
         Threads of the skeleton search's compiled loop; -1 is every thread
         numba has. The results do not depend on it.
+
+    Examples
+    --------
+    >>> from causalbase.constraint import GSquare
+    >>> from causalbase.datasets import load_asia
+    >>> data = load_asia().data
+    >>> test = GSquare(data)
+    >>> smoke, lung, either = (data.names.index(v) for v in ("smoke", "lung", "either"))
+    >>> test.pvalue(smoke, lung) < 0.01, test.pvalue(smoke, either, [lung]) > 0.05
+    (True, True)
     """
 
     g_square = True
@@ -379,6 +410,14 @@ class DSeparation(CITest):
         The graph whose d-separations are reported.
     names : sequence of str, optional
         Names of its nodes; ``x0, x1, ...`` by default.
+
+    Examples
+    --------
+    >>> from causalbase.constraint import DSeparation
+    >>> from causalbase.graph import DAG
+    >>> test = DSeparation(DAG.from_edges(3, [(0, 1), (1, 2)]))
+    >>> test.pvalue(0, 2), test.pvalue(0, 2, [1])
+    (0.0, 1.0)
     """
 
     def __init__(self, dag: DAG, names: Iterable[str] | None = None) -> None:

@@ -107,14 +107,43 @@ class PC(_ConstraintEstimator):
         `cpdag_` with the variable names: ``A[i, j] = 1`` and ``A[j, i] = 0`` is
         ``i -> j``, and both set is an undirected edge.
     sepsets_ : dict of (str, str) to tuple of str
-        For each pair of variables found independent, the first set that
-        separated them.
+        For each pair of variables found independent, keyed by their names in
+        column order, the first set that separated them.
     n_tests_ : int
         Conditional independence tests run.
     n_features_in_ : int
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+
+    Notes
+    -----
+    PC and :class:`~causalbase.search.GES` learn the same object, the Markov
+    equivalence class, by different means: GES climbs a score, PC keeps the
+    separations that tests find. PC needs no score and so takes any test,
+    including one of one's own (:class:`~causalbase.constraint.CITest`), and
+    its separating sets tell why each missing edge is missing.
+
+    ``"fisherz"`` tests partial correlations, which describe dependence when
+    the variables are linear with Gaussian noise; on other continuous data it
+    still sees linear dependences. On categorical data ``"chisq"`` and
+    ``"gsq"`` nearly always agree, the G-test being the likelihood ratio.
+    `alpha` trades extra edges for missing ones: on tens of thousands of rows
+    the tests find weak dependences, and 0.01 or lower keeps the graph sparse,
+    while on a few hundred rows 0.05 already loses edges.
+
+    The cost is the number of tests, which follows the number of subsets of
+    each variable's neighbours rather than the number of variables: a variable
+    that the tests leave adjacent to dozens of others can make one level run
+    hundreds of millions of tests. `max_cond_size` bounds that, at the price
+    of the separations that need larger sets, and `n_tests_` shows how many
+    were run. The algorithm and its implementation are described in
+    :doc:`/algorithms`.
+
+    On a sample the tests may contradict each other: two colliders may claim
+    one edge in opposite directions, or an orientation may close a directed
+    cycle. The first collider keeps the edge, no orientation that closes a
+    cycle is made, and `dag_` is None when no DAG is left in the class.
 
     Examples
     --------
@@ -123,6 +152,8 @@ class PC(_ConstraintEstimator):
     >>> model = PC(test="chisq").fit(load_asia().data)
     >>> model.cpdag_
     PDAG(num_nodes=8, directed=..., undirected=...)
+    >>> model.n_tests_ > 0, model.sepsets_[("smoke", "asia")]
+    (True, ())
     """
 
     def __init__(
@@ -209,14 +240,34 @@ class CDNOD(_ConstraintEstimator):
         `cpdag_` with the variable names: ``A[i, j] = 1`` and ``A[j, i] = 0`` is
         ``i -> j``, and both set is an undirected edge.
     sepsets_ : dict of (str, str) to tuple of str
-        For each pair found independent, C included, the first set that
-        separated them.
+        For each pair found independent, C included, keyed by their names in
+        column order (C last), the first set that separated them.
     n_tests_ : int
         Conditional independence tests run.
     n_features_in_ : int
         Number of variables, C left out.
     feature_names_in_ : ndarray of str
         Variable names, C left out.
+
+    Notes
+    -----
+    C is any variable that tells the contexts apart: the domain or site of
+    each row, or the time for data that drift. With ``"fisherz"`` it is read
+    as a number, so the test sees the changes that are linear in it: any
+    change between two domains, but with several the changes must follow
+    their numbering, as they do along a time index and need not across site
+    labels; for those, the discrete tests read each value of C as a level.
+
+    A variable in `changing_` is one whose own mechanism, how it depends on
+    its parents, changes with C; one that only inherits a change from a parent
+    is separated from C by that parent and is not listed. Pooling the contexts
+    and running PC without C would instead join two changing variables by an
+    edge, since C makes them dependent given everything else.
+
+    The edges between two changing variables are oriented by colliders and
+    Meek's rules only: the third step of the paper, which compares the changes
+    of two mechanisms through kernel embeddings, is not implemented (nor is it
+    in causal-learn).
 
     Examples
     --------

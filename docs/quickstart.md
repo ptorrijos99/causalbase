@@ -14,7 +14,7 @@ model.adjacency_
 
 Every distinct value of a column is one level, so numbers are read as labels too. `fit` learns a CPDAG, the equivalence class of DAGs the data cannot tell apart. In `adjacency_`, `A[i, j] = 1` with `A[j, i] = 0` is a compelled edge `i -> j`, one every DAG of the class shares; both set is an edge whose direction the data does not decide. `cpdag_` is the same graph over column indices, and `dag_` is one DAG of the class.
 
-Continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, in this estimator and in every other.
+Continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, in this estimator and in every other score-based one.
 
 ## Measure it against a known network
 
@@ -70,6 +70,22 @@ ExactSearch().fit(bundle.data).score_  # the optimum, for small networks
 ```
 
 `score_` is the score of the learned network (BDeu unless `criterion` says otherwise), with the structure prior, so it compares the searches directly. `OrderSearch` and `FLOP` run until `time_limit` seconds have passed or `max_iter` kicks are done, and `trace_` records when the best score improved.
+
+## Independence tests instead of a score
+
+`PC` learns the same equivalence class as GES from conditional independence tests, and keeps for each missing edge the set that separated its ends. `CDNOD` learns from data gathered in several domains or over time, given the domain of each row, and finds which mechanisms change between them:
+
+```python
+from causalbase import CDNOD, PC
+
+pc = PC(test="chisq", alpha=0.05, n_jobs=-1).fit(bundle.data)
+pc.cpdag_, pc.sepsets_, pc.n_tests_
+
+model = CDNOD(test="fisherz").fit(X, c)  # c: the domain or time of each row
+model.changing_  # the variables whose mechanisms change with it
+```
+
+`test` is `"fisherz"` for continuous data and `"chisq"` or `"gsq"` for categorical data, and `alpha` the significance level. `max_cond_size` caps the conditioning sets, which bounds the number of tests when some variable keeps many neighbours.
 
 ## Tune like any scikit-learn estimator
 

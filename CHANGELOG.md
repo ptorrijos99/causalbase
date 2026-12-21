@@ -18,7 +18,7 @@ Constraint-based causal discovery (conditional independence tests, PC and CD-NOD
 - `DAG.to_dot`, `PDAG.to_dot`, `DAG.to_networkx` and `PDAG.to_networkx`, to hand a graph to Graphviz or networkx.
 - `criterion="bds"` in every estimator and in `make_score`, for `BDeuScore(sparse=True)`, with either structure prior.
 - `polish="xges"` in `flop` and `FLOP`: every local search ends with XGES from its network, as in `OrderSearch`, and the polished networks are the ones compared and kicked; `"none"`, the default, is FLOP as published.
-- The examples draw their figures, and three are new: the exact optimum against a search over orders, non-Gaussian data with RCD, and the choice of score.
+- The examples draw their figures, and four are new: the exact optimum against a search over orders, non-Gaussian data with RCD, the choice of score, and PC and CD-NOD on data from several regions, where pooling them misleads PC.
 
 ### Fixed
 
