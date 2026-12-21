@@ -4,9 +4,24 @@ from __future__ import annotations
 
 import doctest
 import importlib
+import importlib.util
 import pkgutil
 
 import causalbase
+
+# Modules whose examples need an optional dependency, which the minimum
+# install of CI leaves out: their examples run only when it is installed.
+OPTIONAL = {"causalbase.plot": "matplotlib"}
+
+
+def _installed(module: str) -> bool:
+    for prefix, dependency in OPTIONAL.items():
+        if module == prefix or module.startswith(prefix + "."):
+            try:
+                return importlib.util.find_spec(dependency) is not None
+            except ImportError:
+                return False
+    return True
 
 
 def _modules() -> list[str]:
@@ -21,6 +36,8 @@ def test_docstring_examples_run() -> None:
     finder = doctest.DocTestFinder(exclude_empty=True)
     runner = doctest.DocTestRunner(optionflags=flags)
     for name in _modules():
+        if not _installed(name):
+            continue
         for test in finder.find(importlib.import_module(name), name):
             runner.run(test)
     result = runner.summarize(verbose=False)
