@@ -22,7 +22,8 @@ If some values are missing, add `missing="em"`, which every estimator but {class
 | The highest score you can get, with time to spare | {class}`~causalbase.order.OrderSearch` or {class}`~causalbase.order.FLOP`, with a `time_limit` |
 | Proof that no network scores higher, up to some twenty variables | {class}`~causalbase.exact.ExactSearch` |
 | All the directions, from linear data whose noise is not Gaussian | {class}`~causalbase.lingam.RCD` |
-| Data from several places, periods or experiments | {class}`~causalbase.constraint.CDNOD`, which also finds what changes between them |
+| Experiments that set some of the variables | {class}`~causalbase.search.XGES`, or {class}`~causalbase.search.GIES` if it takes too long, with [`interventions`](algorithms.md#interventions) |
+| Data from several places or periods, or from experiments whose targets are not known | {class}`~causalbase.constraint.CDNOD`, which also finds what changes between them |
 | Common causes that may not be in the table | {class}`~causalbase.constraint.FCI` |
 | Conditional independence tests at a level you set, instead of a score | {class}`~causalbase.constraint.PC` |
 | To start from a network of your own and improve it by single arcs | {class}`~causalbase.search.HillClimbing`, with `initial_graph` |
@@ -37,4 +38,4 @@ If some values are missing, add `missing="em"`, which every estimator but {class
 * **Read an edge without direction as such.** Several DAGs explain the same data equally well, and `cpdag_` shows what they agree on. `dag_` is only one of them.
 * **Leave out columns computed from others.** A total next to its parts, or a ratio next to its terms, makes a search find the formula.
 
-[A real study from start to finish](auto_examples/12_real_study.rst) goes through these steps on a table with no known answer.
+[A real study from start to finish](auto_examples/13_real_study.rst) goes through these steps on a table with no known answer.

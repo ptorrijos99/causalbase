@@ -2,11 +2,12 @@
 
 [Source](https://github.com/ptorrijos99/causalbase) | [Issues](https://github.com/ptorrijos99/causalbase/issues) | [Changelog](https://github.com/ptorrijos99/causalbase/blob/main/CHANGELOG.md) | [Citing](citing.md)
 
-causalbase learns the structure of Bayesian networks from data. It has ten estimators, all following scikit-learn's conventions:
+causalbase learns the structure of Bayesian networks from data. It has eleven estimators, all following scikit-learn's conventions:
 
 | Estimator | Data | Returns |
 |---|---|---|
 | {class}`~causalbase.search.GES` | Discrete (BDeu, BDs, BIC), continuous (Gaussian BIC, BGe) or both (mixed BIC) | The equivalence class, by greedy equivalence search |
+| {class}`~causalbase.search.GIES` | The same, made for tables with experiments | The equivalence class, by GES with a phase that turns edges around |
 | {class}`~causalbase.search.XGES` | The same | The equivalence class, by a search that also deletes and reverses edges |
 | {class}`~causalbase.order.OrderSearch` | The same | A DAG, by iterated local search over variable orders |
 | {class}`~causalbase.order.FLOP` | The same | A DAG, by FLOP's search over orders |
@@ -17,7 +18,7 @@ causalbase learns the structure of Bayesian networks from data. It has ten estim
 | {class}`~causalbase.constraint.CDNOD` | The same, plus a domain, site or time index | The graph and the variables whose mechanisms change with the index |
 | {class}`~causalbase.constraint.FCI` | The same as PC, with common causes that may not be in the data | A PAG, which tells causes from latent common causes |
 
-All but RCD learn from tables with missing values too, with `missing="em"`. {class}`~causalbase.resampling.Bootstrap` says how far to trust each edge, and [`causalbase.effects`](api/effects) how much one variable changes another in the learned graph. [Choose an estimator](choosing.md) helps to pick one.
+All but RCD learn from tables with missing values too, with `missing="em"`, and those with a score from [experiments](algorithms.md#interventions) that set some variables, with `interventions`. {class}`~causalbase.resampling.Bootstrap` says how far to trust each edge, and [`causalbase.effects`](api/effects) how much one variable changes another in the learned graph. [Choose an estimator](choosing.md) helps to pick one.
 
 ```python
 from causalbase import GES
@@ -72,7 +73,7 @@ Parameters, attributes and methods of every class and function.
 :link: auto_examples/index
 :link-type: doc
 
-Twelve worked examples with their figures, among them a real study from start to finish.
+Thirteen worked examples with their figures, among them a real study from start to finish.
 :::
 ::::
 

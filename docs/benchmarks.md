@@ -209,6 +209,23 @@ Averages over ten random problems, with the median time on one thread; a distanc
 
 The three find nearly the same edges and differ in some marks, because on a sample the tests contradict each other and each library settles the conflicts its own way. With tests that never err, `dag_to_pag` and pcalg's `dag2pag` agree on every mark, which the tests check.
 
+## Data from interventions
+
+Linear Gaussian networks with two edges per variable, 60 rows of observations and 60 from each of a set of experiments, which set two variables at a time and each variable once. Ten networks of each size, every library on one thread of the same processor, all with the BIC and no structure prior. Each cell has the seconds and, in parentheses, the mean SHD between the learned and the true interventional class:
+
+| Search | 20 variables | 50 variables | 100 variables | 200 variables |
+|---|---:|---:|---:|---:|
+| pcalg 2.7-12, `gies` | 0.025 (5.9) | 0.129 (21.4) | 0.734 (46.4) | 3.36 (97.5) |
+| `GIES` | 0.005 (5.9) | 0.012 (21.4) | 0.036 (46.4) | 0.15 (97.5) |
+| `GES` | 0.004 (13.2) | 0.011 (28.3) | 0.030 (75.3) | 0.13 (120.9) |
+| `XGES` | 0.023 (2.6) | 0.101 (12.6) | 0.470 (31.4) | 2.97 (90.1) |
+| `FLOP`, 20 kicks | 0.046 (2.3) | 0.212 (11.9) | 0.688 (30.3) | 2.28 (87.3) |
+| `XGES`, not told of the experiments | (27.5) | (42.7) | (80.0) | (143.8) |
+
+`GIES` ends at the score and the SHD of pcalg's in the 40 networks, 5 to 23 times faster. `XGES` scores at least as high in all of them, and higher in 23. The last row learns from the same rows as if they were all observations.
+
+The rows that score each variable are as many for all of them here. When they are not, `causalbase` takes for each variable the logarithm of its own rows in the penalty, and pcalg that of all the rows by default, so their scores differ.
+
 ## Causal effects
 
 `possible_effects` against `ida` in pcalg 2.7-12, on linear Gaussian networks with 1.5 edges per variable and 500 rows, for ten networks of each size and 30 pairs of each in which the first variable causes the second. Both get the true CPDAG. The error is the root mean square difference from the true effect over the pairs whose effect the CPDAG determines, about seven in ten; the values are those that each lists per pair, and the time is the median per pair, on one thread of a Xeon E5-2697 v4.

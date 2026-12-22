@@ -8,7 +8,7 @@ What a column holds, amounts or categories, decides the score or the test:
 | Amounts | `"gaussian_bic"`, `"bge"`, or `"mixed_bic"` for curved relations | `"fisherz"` (default), or `"mixed"` for curved relations |
 | Both | `"mixed_bic"` | `"mixed"` |
 
-The scores are for GES, XGES, OrderSearch, FLOP, HillClimbing and ExactSearch, and the tests for PC, CDNOD and FCI. RCD takes amounts only.
+The scores are for GES, GIES, XGES, OrderSearch, FLOP, HillClimbing and ExactSearch, and the tests for PC, CDNOD and FCI. RCD takes amounts only.
 
 ## Tables the estimators accept
 

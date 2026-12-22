@@ -2,9 +2,9 @@
 
 What each estimator does, what its options change, and how it is made fast. The measurements behind the defaults are in [Benchmarks](benchmarks.md).
 
-GES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score. PC and CD-NOD use no score either: they remove the edges that conditional independence tests reject, and return a CPDAG. FCI works like PC but allows for variables that are not in the data, and returns a PAG.
+GES, GIES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score. PC and CD-NOD use no score either: they remove the edges that conditional independence tests reject, and return a CPDAG. FCI works like PC but allows for variables that are not in the data, and returns a PAG.
 
-The six score-based estimators share one interface. Each takes the parameters of its score first (`criterion`, `ess`, `expected_parents`, `prior`, `penalty_discount`, `alpha_w`, `degree`) and `missing`, its own next and `n_jobs` last; learns with `fit(X, initial_graph=None)`; and keeps `dag_`, `cpdag_`, `score_`, `n_iter_`, `trace_` and `adjacency_`. Behind each there is a function of its subpackage that takes a score object and returns a `SearchResult`, with the network (`dag` and its class, `cpdag`), its `score`, `n_iter`, a `trace` of the best score over time and what else the search reports in `info`.
+The seven score-based estimators share one interface. Each takes the parameters of its score first (`criterion`, `ess`, `expected_parents`, `prior`, `penalty_discount`, `alpha_w`, `degree`) and `missing`, its own next and `n_jobs` last; learns with `fit(X, initial_graph=None, interventions=None)`; and keeps `dag_`, `cpdag_`, `score_`, `n_iter_`, `trace_` and `adjacency_`. Behind each there is a function of its subpackage that takes a score object and returns a `SearchResult`, with the network (`dag` and its class, `cpdag`), its `score`, `n_iter`, a `trace` of the best score over time and what else the search reports in `info`.
 
 ## Scores and structure priors
 
@@ -48,6 +48,28 @@ A table with missing values is refused unless the estimator is told what to do w
 * **Categories, with a test.** Each test leaves out the rows that lack one of its variables.
 
 On `alarm` with 5000 rows and a fifth of the values removed at random, the SHD of GES is 7 (11 with the whole table) and that of XGES 4, as with the whole table. Filling the gaps first with the mean or the most frequent level does much worse, as the [benchmarks](benchmarks.md#mixed-data-missing-values-and-latent-variables) show.
+
+## Interventions
+
+Some rows may come from experiments that set the value of a variable: a gene knocked out, a dose assigned, a machine switched off. In those rows the variable no longer depends on its causes, and its effects still depend on it, which tells one from the other. `fit` takes which variables each row set, in every estimator with a score:
+
+```python
+from causalbase import GIES
+
+drugs = [None] * 400 + ["Mek"] * 400 + [["Akt", "S6"]] * 400  # one entry per row
+model = GIES("gaussian_bic").fit(frame, interventions=drugs)
+model.cpdag_, model.targets_
+```
+
+A matrix of booleans of the shape of the table, or a DataFrame with a column for each variable that was ever set, works too.
+
+* **The score** of a variable given its parents is computed from the rows that did not set it (Cooper and Yoo, 1999), with the sample size of those rows. It makes no difference how the values were set or whether they varied. An intervention that only disturbs a variable, without fixing it, can be given the same way: its rows are left out for that variable alone.
+* **The class** gets smaller. An experiment settles the direction of every edge between a variable that it set and one that it did not, and others follow from these. `cpdag_` holds the DAGs that agree with the learned one on all of them, its interventional essential graph, and `dag_to_cpdag(dag, targets)` is the same for a known DAG, which is what to compare with when measuring errors. It also tells which experiment to do next, as [Learn from experiments](auto_examples/12_interventions.rst) shows.
+* **A variable that every row sets**, such as the treatment of a randomised trial, is left without causes.
+
+The columns and rows are otherwise those of any other table: amounts, categories or both, with missing amounts or not. Missing categories, with structural EM, and Tetrad's prior are not available with interventions. `score(X, interventions=...)` leaves out how likely the values set are, and `Bootstrap.fit(X, interventions=...)` resamples each experiment on its own.
+
+If the experiments are known but not what they act on, [CD-NOD](#cdnod) finds the variables that change between them. For the size of an effect, give `total_effect` the rows in which nothing was set, or at most the cause.
 
 ## Background knowledge
 
@@ -135,6 +157,7 @@ GES(
 | `max_parents` | `None` | Most parents an Insert may give a node. |
 | `max_t_size` | `None` | Largest set of neighbours an Insert orients into its head. `None` tries every set that can be valid, as Chickering defines the operator. |
 | `one_edge_faithfulness` | `False` | Join two variables only if the score finds them dependent on their own, as fGES does (Ramsey et al., 2017). |
+| `turning` | `False` | Add a third phase that turns edges around, and repeat the three until none improves the score. It is on in [GIES](#gies). |
 | `n_jobs` | `1` | Threads of the score's compiled kernels, -1 for all; the result does not depend on it. |
 | `knowledge` | `None` | What is known of the graph beforehand; see [Background knowledge](#background-knowledge). |
 
@@ -156,6 +179,12 @@ GES(
 * **Evaluating operators.** Operators are evaluated a child at a time. Every candidate parent with the same neighbours in common with the child shares its candidate subsets, so one traversal of the graph decides the path condition for all of them. The subsets are grown as cliques, so the ones that cannot be valid are never visited, and a restriction to candidate pairs (the screen of `one_edge_faithfulness`, say) removes the other parents before anything is counted.
 * **Re-scoring.** After a step only the children whose neighbourhood changed, or one of whose undirected neighbours did, are re-scored. Validity also depends on paths elsewhere in the graph, so the best operator is re-checked before it is applied, and when nothing improves every child is re-scored once more before the phase stops. Each phase therefore ends where no operator of its own kind improves the score: no Insert after the forward phase, no Delete after the backward one. An Insert may improve again once the backward phase has removed edges; XGES, below, is the search that ends where no operator of any kind does.
 * **Completion.** After each step the graph is completed to its CPDAG with a Dor-Tarsi extension and Chickering's (1995) edge labelling, both over neighbour and parent lists, and only the pairs whose marks changed are written back.
+
+## GIES
+
+Greedy Interventional Equivalence Search (Hauser and Bühlmann, 2012) is GES with a third phase, in which edges are turned around while that improves the score, and the three phases are repeated until none changes the graph. It was made for data with [interventions](#interventions), where the two phases of GES stop early more often, and it is the default choice for them when time matters: it takes little more than GES. XGES takes interventions as well and usually ends at a better network.
+
+`GIES` takes the options of `GES` with `turning=True`, and without interventions it is GES with that third phase. The function behind it is `causalbase.search.ges(score, turning=True)`.
 
 ## XGES
 

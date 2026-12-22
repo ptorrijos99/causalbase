@@ -7,7 +7,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24594415.svg)](https://doi.org/10.5281/zenodo.24594415)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/ptorrijos99/causalbase/blob/main/LICENSE)
 
-causalbase learns the structure of Bayesian networks from data: which variables cause which, from a table of observations. It has the classic searches and recent ones (GES, XGES, searches over variable orders, FLOP, hill climbing, exact search, RCD, PC, CD-NOD, FCI), compiled with Numba so that they run on networks of a thousand variables, behind one scikit-learn interface, with the benchmark networks and the metrics to check what they learn, and figures to see it.
+causalbase learns the structure of Bayesian networks from data: which variables cause which, from a table of observations, experiments or both. It has the classic searches and recent ones (GES, GIES, XGES, searches over variable orders, FLOP, hill climbing, exact search, RCD, PC, CD-NOD, FCI), compiled with Numba so that they run on networks of a thousand variables, behind one scikit-learn interface, with the benchmark networks and the metrics to check what they learn, and figures to see it.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ptorrijos99/causalbase/main/docs/_static/readme_graph.png" alt="The insurance network learned by OrderSearch, with each edge coloured as correct, in the wrong direction, extra or missing against the true network" width="760">
@@ -38,13 +38,14 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, a survey with mixed columns, gaps and an unobserved cause, causal effects, and a real study from start to finish.
+Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, a survey with mixed columns, gaps and an unobserved cause, causal effects, experiments, and a real study from start to finish.
 
 ## The estimators
 
 | Estimator | Returns | Search |
 |---|---|---|
 | `GES` | The equivalence class | Greedy equivalence search (Chickering, 2002) |
+| `GIES` | The equivalence class, smaller with interventions | Greedy interventional equivalence search (Hauser and Bühlmann, 2012): GES with a phase that turns edges around, for data in which experiments set some variables |
 | `XGES` | The equivalence class | Extremely greedy equivalence search (Nazaret and Blei, 2024), which also deletes and reverses edges as it goes |
 | `OrderSearch` | A DAG | Iterated local search over variable orders, each local search ended by XGES (ILS-GES) |
 | `FLOP` | A DAG | FLOP's search over orders (Wienöbst, Henckel and Weichwald, 2026) |
@@ -79,6 +80,14 @@ known = Knowledge(
 GES(knowledge=known)
 ```
 
+If some rows come from experiments that set a variable, `interventions` says which, one entry per row, and the learned class has more directions than observations could give. Every estimator with a score takes it:
+
+```python
+from causalbase import GIES
+
+GIES("gaussian_bic").fit(frame, interventions=[None] * 400 + ["dose"] * 400)
+```
+
 `Bootstrap` takes any of the estimators, learns from many resamples of the rows, and says how often each edge comes back and in which direction:
 
 ```python
@@ -102,12 +111,12 @@ Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 sam
 
 ## Speed
 
-The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. FCI learns from 50 variables in a tenth of a second, against 4 s for causal-learn's and 104 s for pcalg's. With a tenth of the values of `alarm` missing, XGES learns a network about as close to the true one as from the whole table (an SHD of 3.1 against 2.5). The possible effects of one variable on another among 100 take 11 ms, against 0.9 s with pcalg's `ida`, with the same error. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
+The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. FCI learns from 50 variables in a tenth of a second, against 4 s for causal-learn's and 104 s for pcalg's. On data with experiments, `GIES` learns the same networks as pcalg's `gies`, 5 to 23 times faster. With a tenth of the values of `alarm` missing, XGES learns a network about as close to the true one as from the whole table (an SHD of 3.1 against 2.5). The possible effects of one variable on another among 100 take 11 ms, against 0.9 s with pcalg's `ida`, with the same error. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
 
 ## Documentation
 
 - [Getting started](https://ptorrijos99.github.io/causalbase/quickstart.html)
-- [Examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html), with figures, from a first network to [a real study from start to finish](https://ptorrijos99.github.io/causalbase/auto_examples/12_real_study.html)
+- [Examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html), with figures, from a first network to [a real study from start to finish](https://ptorrijos99.github.io/causalbase/auto_examples/13_real_study.html)
 - [Choose an estimator](https://ptorrijos99.github.io/causalbase/choosing.html): which one fits your data and your question
 - [Algorithms](https://ptorrijos99.github.io/causalbase/algorithms.html): what each search does and what its options change
 - [API reference](https://ptorrijos99.github.io/causalbase/api.html)
@@ -150,9 +159,11 @@ The DOI always resolves to the latest version; every release also has its own DO
 - Chickering, D. M. (1995). A transformational characterization of equivalent Bayesian network structures. *UAI '95*, 87-98.
 - Chickering, D. M. (2002). Optimal structure identification with greedy search. *Journal of Machine Learning Research*, 3, 507-554.
 - Colombo, D., & Maathuis, M. H. (2014). Order-independent constraint-based causal structure learning. *Journal of Machine Learning Research*, 15, 3741-3782.
+- Cooper, G. F., & Yoo, C. (1999). Causal discovery from a mixture of experimental and observational data. *UAI '99*, 116-125.
 - Cussens, J. (2011). Bayesian network learning with cutting planes. *UAI '11*.
 - Friedman, N. (1997). Learning belief networks in the presence of missing values and hidden variables. *ICML '97*, 125-133.
 - Guo, F. R., & Perković, E. (2021). Minimal enumeration of all possible total effects in a Markov equivalence class. *PMLR* 130, 2395-2403.
+- Hauser, A., & Bühlmann, P. (2012). Characterization and greedy learning of interventional Markov equivalence classes of directed acyclic graphs. *Journal of Machine Learning Research*, 13, 2409-2464.
 - Henckel, L., Perković, E., & Maathuis, M. H. (2022). Graphical criteria for efficient total effect estimation via adjustment in causal linear models. *Journal of the Royal Statistical Society: Series B*, 84(2), 579-599.
 - Huang, B., Zhang, K., Zhang, J., Ramsey, J., Sanchez-Romero, R., Glymour, C., & Schölkopf, B. (2020). Causal discovery from heterogeneous/nonstationary data. *Journal of Machine Learning Research*, 21(89), 1-53.
 - Nazaret, A., & Blei, D. (2024). Extremely greedy equivalence search. *UAI 2024*, PMLR 244, 2716-2745.

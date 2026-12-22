@@ -159,4 +159,4 @@ result.dag, result.cpdag, result.score, result.n_iter, result.info
 
 ## Next
 
-[Choose an estimator](choosing.md) says which one fits each kind of data and question. [A real study from start to finish](auto_examples/12_real_study.rst) goes through the whole analysis of a table with no known answer. [Algorithms](algorithms.md) explains every option, and [Bring your own data](bring-your-own-data.md) what the estimators accept.
+[Choose an estimator](choosing.md) says which one fits each kind of data and question. [A real study from start to finish](auto_examples/13_real_study.rst) goes through the whole analysis of a table with no known answer. [Algorithms](algorithms.md) explains every option, and [Bring your own data](bring-your-own-data.md) what the estimators accept.

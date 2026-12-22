@@ -89,8 +89,8 @@ sphinx_gallery_conf = {
     "doc_module": ("causalbase",),
     "backreferences_dir": "generated/backreferences",
     "image_scrapers": ("matplotlib",),
-    # The axes a plotting call returns are drawn, not printed.
-    "ignore_repr_types": r"matplotlib[\.\w]*",
+    # The axes a plotting call returns, one or a list, are drawn, not printed.
+    "ignore_repr_types": r"matplotlib[\.\w]*|<class 'list'>",
     # A second image at twice the resolution, for high-density screens.
     "image_srcset": ["2x"],
 }
