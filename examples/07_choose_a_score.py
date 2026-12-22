@@ -42,8 +42,10 @@ for k, (label, values) in enumerate(errors.items()):
     ax.bar(x + (k - 1) * width, values, width - 0.03, label=label, color=colors[k])
 ax.set_xticks(x, [f"{n} rows" for n in sizes])
 ax.set_ylabel("SHD to the true CPDAG")
-ax.spines[["top", "right"]].set_visible(False)
-ax.grid(axis="y", color="#e7e7e7")
+ax.set_facecolor("#eef1f6")
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0)
+ax.grid(axis="y", color="white", linewidth=1.1)
 ax.set_axisbelow(True)
 ax.legend(frameon=False)
 

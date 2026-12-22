@@ -40,6 +40,13 @@ whose names start with an underscore, and names a module does not list in its
       BDeu, BDs, BIC, the Gaussian BIC and BGe, and the interface a new score
       implements.
 
+   .. grid-item-card:: Resampling
+      :link: api/resampling
+      :link-type: doc
+
+      ``Bootstrap``: how often each edge comes back when the rows are drawn
+      again.
+
    .. grid-item-card:: Cumulant methods
       :link: api/lingam
       :link-type: doc
@@ -79,6 +86,7 @@ whose names start with an underscore, and names a module does not list in its
    api/searches
    api/constraint
    api/scores
+   api/resampling
    api/lingam
    api/data
    api/graphs

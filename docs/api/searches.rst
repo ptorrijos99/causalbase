@@ -23,15 +23,14 @@ Searches
    search.hill_climbing
    exact.exact_search
 
-Results and knowledge
-=====================
+Results
+=======
 
 .. autosummary::
    :toctree: generated/
    :template: class.rst
 
    search.SearchResult
-   search.Knowledge
 
 Building blocks of the order searches
 =====================================

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on one laptop, with 5000 rows per network sampled from networks of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/). Structures and scores are exact; timings are not, so read them as orders of magnitude.
+The networks are those of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/), with 5000 rows sampled from each. The score-based searches ran on one thread of an Intel Xeon E5-2650 at 2 GHz, a server processor of 2012, so a recent laptop should be faster; PC, CD-NOD and the versions before 0.3.0 were timed on a laptop. Structures and scores are exact, and timings vary from run to run.
 
 ## Every estimator on the bundled networks
 
@@ -10,9 +10,9 @@ The five networks in `causalbase.datasets`, each with its bundled sample, with t
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | cancer | 5 | -10406.1 | -10406.1 | -10406.1 | -10406.1 | -10406.1 | -10406.1 | -10406.1 |
 | asia | 8 | -11292.4 | -11292.4 | -11292.4 | -11292.4 | -11292.4 | -11292.4 | -11292.4 |
-| child | 20 | -62114.4 | -62114.4 | -62428.0 | -62217.5 | -62114.4 | -62114.4 | -62114.4 |
-| insurance | 27 | -67131.2 | -67098.0 | -67277.4 | -67277.4 | -67067.3 | -67067.3 | |
-| alarm | 37 | -53644.3 | -53504.7 | -53993.6 | -53704.0 | -53504.7 | -53504.7 | |
+| child | 20 | -62114.4 | -62114.4 | -62244.6 | -62114.4 | -62114.4 | -62114.4 | -62114.4 |
+| insurance | 27 | -67131.2 | -67098.0 | -67720.9 | -67180.6 | -67067.3 | -67067.3 |  |
+| alarm | 37 | -53644.3 | -53504.7 | -53762.4 | -53699.8 | -53504.7 | -53504.7 |  |
 
 The SHD between the learned and the true CPDAG, which does not depend on the member of the class a search returns:
 
@@ -20,21 +20,21 @@ The SHD between the learned and the true CPDAG, which does not depend on the mem
 |---|---:|---:|---:|---:|---:|---:|---:|
 | cancer | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | asia | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| child | 0 | 0 | 15 | 4 | 0 | 0 | 0 |
-| insurance | 25 | 15 | 28 | 28 | 13 | 13 | |
-| alarm | 11 | 4 | 36 | 15 | 4 | 4 | |
+| child | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
+| insurance | 25 | 15 | 35 | 21 | 13 | 13 |  |
+| alarm | 11 | 4 | 17 | 13 | 4 | 4 |  |
 
 And the seconds each took, after a warm-up fit so that compilation is not counted:
 
 | Network | GES | XGES | Hill climbing | Tabu | OrderSearch | FLOP | Exact |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| cancer | 0.00 | 0.01 | 0.00 | 0.01 | 0.03 | 0.01 | 0.02 |
-| asia | 0.01 | 0.03 | 0.00 | 0.01 | 0.11 | 0.03 | 0.22 |
-| child | 0.04 | 0.30 | 0.01 | 0.03 | 0.59 | 0.25 | 472 |
-| insurance | 0.06 | 1.14 | 0.02 | 0.04 | 1.80 | 1.34 | |
-| alarm | 0.06 | 0.46 | 0.03 | 0.09 | 3.73 | 2.83 | |
+| cancer | 0.01 | 0.01 | 0.00 | 0.03 | 0.02 | 0.01 | 0.02 |
+| asia | 0.01 | 0.02 | 0.00 | 0.03 | 0.06 | 0.06 | 0.26 |
+| child | 0.03 | 0.09 | 0.01 | 0.06 | 0.29 | 0.47 | 817 |
+| insurance | 0.04 | 0.25 | 0.03 | 0.13 | 0.97 | 1.67 |  |
+| alarm | 0.05 | 0.13 | 0.03 | 0.08 | 1.30 | 2.84 |  |
 
-On the three smallest networks GES already reaches the optimum that `ExactSearch` proves. On `insurance` and `alarm` the searches over orders find networks of higher score than GES, closer to the true ones, in a few seconds; XGES matches them on `alarm` in a fraction of that time. Hill climbing over DAGs is the fastest and stops lowest, and tabu search recovers part of the difference on `child` and `alarm`.
+On the three smallest networks GES already reaches the optimum that `ExactSearch` proves. On `insurance` and `alarm` the searches over orders find networks of higher score than GES, closer to the true ones, in one to three seconds; XGES matches them on `alarm` in a tenth of that time. Hill climbing over DAGs is the fastest and stops lowest, and tabu search recovers the difference on `child` and part of it on `insurance` and `alarm`.
 
 ## GES on larger networks
 
@@ -43,59 +43,91 @@ GES with the default settings on one sample of each network, with the SHD and SM
 | Network | Variables | Seconds | Edges | True edges | SHD | SMHD |
 |---|---:|---:|---:|---:|---:|---:|
 | cancer | 5 | 0.01 | 3 | 4 | 1 | 2 |
-| asia | 8 | 0.02 | 7 | 8 | 2 | 1 |
-| child | 20 | 0.08 | 25 | 25 | 2 | 0 |
-| insurance | 27 | 0.10 | 44 | 52 | 17 | 19 |
-| water | 32 | 0.07 | 31 | 66 | 50 | 88 |
-| mildew | 35 | 0.09 | 33 | 46 | 22 | 40 |
-| alarm | 37 | 0.10 | 47 | 46 | 10 | 11 |
-| hailfinder | 56 | 0.15 | 62 | 66 | 58 | 72 |
-| hepar2 | 70 | 0.12 | 71 | 123 | 64 | 73 |
-| win95pts | 76 | 0.16 | 109 | 112 | 38 | 50 |
-| pathfinder | 109 | 0.34 | 157 | 195 | 203 | 245 |
-| andes | 223 | 0.38 | 286 | 338 | 60 | 147 |
-| diabetes | 413 | 2.48 | 583 | 602 | 309 | 251 |
-| pigs | 441 | 0.88 | 592 | 592 | 0 | 0 |
-| link | 724 | 1.89 | 855 | 1125 | 679 | 987 |
-| munin | 1041 | 4.06 | 994 | 1397 | 1234 | 1603 |
+| asia | 8 | 0.01 | 7 | 8 | 2 | 1 |
+| child | 20 | 0.03 | 25 | 25 | 2 | 0 |
+| insurance | 27 | 0.04 | 44 | 52 | 17 | 19 |
+| water | 32 | 0.04 | 36 | 66 | 55 | 85 |
+| mildew | 35 | 0.08 | 33 | 46 | 22 | 40 |
+| alarm | 37 | 0.05 | 47 | 46 | 10 | 11 |
+| hailfinder | 56 | 0.09 | 62 | 66 | 58 | 72 |
+| hepar2 | 70 | 0.06 | 71 | 123 | 64 | 73 |
+| win95pts | 76 | 0.09 | 109 | 112 | 38 | 50 |
+| pathfinder | 109 | 0.27 | 155 | 195 | 201 | 236 |
+| andes | 223 | 0.31 | 286 | 338 | 60 | 147 |
+| diabetes | 413 | 9.43 | 583 | 602 | 309 | 249 |
+| pigs | 441 | 1.54 | 592 | 592 | 0 | 0 |
+| link | 724 | 3.60 | 855 | 1125 | 679 | 987 |
+| munin | 1041 | 9.74 | 984 | 1397 | 1222 | 1574 |
 
-Runtime follows how dense and interconnected a network is more than its size: `pigs` has more variables than `diabetes` and finishes faster. For comparison, causal-learn's GES on the same data takes 53 s on `alarm` and does not finish `andes` in half an hour.
+Runtime follows how dense a network is and how many values its variables take more than its size: `pigs` has more variables than `diabetes`, whose variables have up to 21 values, and finishes six times faster.
 
 ## GES, XGES-0 and XGES
 
-The same data, the mean over three samples of each network (one for `munin` and `link`), with the SHD between the learned and the true DAG:
+The same data, the mean over three samples of each network (one from `diabetes` on), with the SHD between the learned and the true DAG:
 
 | Network | Variables | GES SHD | XGES-0 SHD | XGES SHD | GES (s) | XGES-0 (s) | XGES (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| child | 20 | 2.0 | 2.0 | 2.0 | 0.02 | 0.03 | 0.18 |
-| insurance | 27 | 21.7 | 21.7 | 12.0 | 0.03 | 0.04 | 0.60 |
-| water | 32 | 45.0 | 45.0 | 41.3 | 0.02 | 0.03 | 0.22 |
-| mildew | 35 | 22.0 | 22.0 | 22.0 | 0.03 | 0.04 | 0.10 |
-| alarm | 37 | 10.0 | 4.0 | 4.0 | 0.03 | 0.04 | 0.18 |
-| hailfinder | 56 | 55.3 | 55.3 | 58.3 | 0.05 | 0.06 | 0.33 |
-| hepar2 | 70 | 62.7 | 62.7 | 61.3 | 0.04 | 0.05 | 0.42 |
-| win95pts | 76 | 37.7 | 26.7 | 19.3 | 0.06 | 0.08 | 0.77 |
-| pathfinder | 109 | 202.0 | 202.7 | 245.0 | 0.12 | 0.15 | 4.74 |
-| andes | 223 | 59.7 | 59.7 | 61.0 | 0.14 | 0.16 | 4.31 |
-| link | 724 | 679 | 689 | | 0.67 | 1.10 | |
-| munin | 1041 | 1234 | 1219 | | 1.60 | 1.91 | |
+| child | 20 | 2.0 | 2.0 | 2.0 | 0.03 | 0.03 | 0.09 |
+| insurance | 27 | 21.7 | 21.7 | 12.0 | 0.04 | 0.05 | 0.28 |
+| water | 32 | 50.7 | 50.7 | 47.0 | 0.03 | 0.04 | 0.12 |
+| mildew | 35 | 22.7 | 22.7 | 22.7 | 0.08 | 0.08 | 0.15 |
+| alarm | 37 | 10.0 | 4.0 | 4.0 | 0.05 | 0.05 | 0.14 |
+| hailfinder | 56 | 55.3 | 55.3 | 58.3 | 0.09 | 0.10 | 0.29 |
+| hepar2 | 70 | 62.7 | 62.7 | 61.3 | 0.06 | 0.07 | 0.26 |
+| win95pts | 76 | 37.7 | 26.7 | 19.3 | 0.09 | 0.11 | 0.54 |
+| pathfinder | 109 | 201.0 | 201.7 | 244.3 | 0.28 | 0.31 | 3.64 |
+| andes | 223 | 59.7 | 59.7 | 61.0 | 0.31 | 0.34 | 2.02 |
+| diabetes | 413 | 309 | 309 | 275 | 9.43 | 9.39 | 26.3 |
+| pigs | 441 | 0 | 0 | 0 | 1.54 | 1.65 | 7.20 |
+| link | 724 | 679 | 692 | 486 | 3.60 | 3.75 | 41.2 |
+| munin | 1041 | 1222 | 1207 | 1042 | 9.74 | 9.83 | 54.9 |
 
-XGES-0 moves clearly closer to the truth on `alarm` and `win95pts`, and stays within a few edges of GES elsewhere, for up to two thirds more time. XGES gains most on `insurance` and `win95pts`; on `pathfinder` it reaches a higher score with a structure further from the true one, whose near-deterministic tables the BDeu score rewards with extra parents.
+XGES-0 moves clearly closer to the truth on `alarm` and `win95pts`, and stays within a few edges of GES on most of the others, for at most a third more time. XGES takes from 2 to 13 times as long as GES. It gains most on `insurance`, `win95pts`, `diabetes`, `link` and `munin`. On `pathfinder` it reaches a higher score with a structure further from the true one, whose near-deterministic tables the BDeu score rewards with extra parents.
 
-On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erdős–Rényi DAGs with `rho` edges per variable on average, weights L1-normalised per child, BIC with a penalty of 2, 10,000 rows, five graphs per row), GES adds far more edges than the true graph has and does not remove them, and XGES recovers the true equivalence class almost exactly up to three edges per variable. The SHD here is between CPDAGs:
+On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erdős–Rényi DAGs with `rho` edges per variable on average, weights L1-normalised per child, BIC with a penalty of 2, 10,000 rows, five graphs per row), GES adds far more edges than the true graph has and does not remove them. XGES, FLOP and `OrderSearch` recover the true class with 50 variables but for a few edges; on the densest graphs of 25 variables FLOP and `OrderSearch`, here with `max_iter=20`, get closer than XGES. The SHD is between CPDAGs:
 
-| Variables | rho | True edges | GES SHD | XGES-0 SHD | XGES SHD | GES (s) | XGES-0 (s) | XGES (s) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 25 | 2 | 46 | 17.0 | 7.8 | 1.6 | 0.02 | 0.03 | 0.36 |
-| 25 | 3 | 73 | 43.8 | 34.6 | 1.8 | 0.02 | 0.04 | 1.16 |
-| 25 | 4 | 99 | 61.2 | 43.6 | 18.2 | 0.03 | 0.06 | 1.40 |
-| 50 | 2 | 96 | 34.8 | 13.0 | 2.4 | 0.04 | 0.05 | 1.28 |
-| 50 | 3 | 148 | 57.6 | 41.0 | 2.2 | 0.05 | 0.10 | 3.30 |
-| 50 | 4 | 205 | 80.2 | 39.8 | 13.6 | 0.06 | 0.12 | 5.06 |
+| Variables | rho | True edges | GES SHD | XGES-0 SHD | XGES SHD | FLOP SHD | OrderSearch SHD | GES (s) | XGES-0 (s) | XGES (s) | FLOP (s) | OrderSearch (s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 25 | 2 | 47 | 12.0 | 8.2 | 0.0 | 0.0 | 0.6 | 0.01 | 0.01 | 0.08 | 0.10 | 0.28 |
+| 25 | 3 | 77 | 38.6 | 24.6 | 14.6 | 5.4 | 5.4 | 0.01 | 0.01 | 0.22 | 0.15 | 0.53 |
+| 25 | 4 | 98 | 53.0 | 50.6 | 21.8 | 5.2 | 5.2 | 0.01 | 0.01 | 0.44 | 0.20 | 0.97 |
+| 50 | 2 | 99 | 27.4 | 10.8 | 1.2 | 1.2 | 1.2 | 0.02 | 0.02 | 0.25 | 0.24 | 0.74 |
+| 50 | 3 | 149 | 73.0 | 30.8 | 1.8 | 1.8 | 1.8 | 0.02 | 0.02 | 0.56 | 0.36 | 1.23 |
+| 50 | 4 | 207 | 89.2 | 43.8 | 4.8 | 4.0 | 4.2 | 0.02 | 0.03 | 1.44 | 0.51 | 2.31 |
+
+## Against other libraries
+
+One sample of 5000 rows of each data set through every library, on one thread of the same processor model, compilation left out. Each cell has the seconds and, in parentheses, the SHD between the learned and the true CPDAG; an empty cell was not run, or was stopped before it ended. causalbase adds its default structure prior, which favours sparse graphs, in both tables. On discrete data all use BDeu with an equivalent sample size of 1:
+
+| Library | alarm | win95pts | andes | pigs |
+|---|---:|---:|---:|---:|
+| causalbase, GES | 0.07 (4) | 0.14 (37) | 0.44 (51) | 1.82 (0) |
+| causalbase, XGES | 0.16 (2) | 0.65 (12) | 1.78 (51) | 7.32 (0) |
+| causalbase, hill climbing | 0.05 (21) | 0.11 (47) | 0.39 (51) | 2.20 (140) |
+| bnlearn 5.2.1, hill climbing | 0.45 (17) | 2.13 (80) | 13.5 (101) | 68.5 (140) |
+| bnlearn 5.2.1, tabu | 1.61 (17) | 4.09 (83) | 20.3 (106) | 122 (0) |
+| pgmpy 1.1.2, hill climbing | 15.7 (42) | 129 (149) |  |  |
+| causal-learn 0.1.4.8, GES | 110 (4) |  |  |  |
+
+On Gaussian data from random graphs with 50, 100 and 200 variables and about two edges per variable, all use BIC with a penalty of 2. Both FLOPs run 20 kicks, and bnlearn's tabu search keeps a list of 100 graphs, here and above:
+
+| Library | 50 variables | 100 variables | 200 variables |
+|---|---:|---:|---:|
+| causalbase, GES | 0.02 (51) | 0.04 (71) | 0.10 (48) |
+| causalbase, XGES | 0.46 (0) | 1.11 (0) | 1.67 (0) |
+| causalbase, FLOP | 0.39 (0) | 0.85 (0) | 2.40 (0) |
+| causalbase, hill climbing | 0.07 (79) | 0.13 (116) | 0.41 (260) |
+| pcalg 2.7-12, GES | 0.52 (27) | 2.54 (0) | 6.64 (45) |
+| xges 0.1.6, XGES | 33.7 (0) | 192 (0) | 685 (4) |
+| flopsearch 0.3.0, FLOP | 0.95 (0) | 3.29 (0) | 15.3 (4) |
+| bnlearn 5.2.1, hill climbing | 7.03 (57) | 16.4 (148) | 89.8 (360) |
+| bnlearn 5.2.1, tabu | 11.1 (26) | 46.5 (75) | 134 (302) |
+
+The same algorithm need not give the same graph in two libraries. pcalg's GES adds a turning phase and repeats its phases until none improves, which brings it closer to the truth than the two phases of `GES`, as here; with those two phases alone and no structure prior, it and `GES` have the same mean SHD in each of the six settings of the previous table. `XGES` is closer to the truth than either, and faster than pcalg's GES here. The `xges` package is the Python implementation by the authors of XGES, who also have one in C++ that is not measured here. bnlearn and causalbase break ties between equal moves in different ways, so their climbs end at different networks.
 
 ## PC and CD-NOD against causal-learn
 
-`PC` and `CDNOD` against causal-learn 0.1.4.4's `pc` and `cdnod` with their defaults, at `alpha=0.05`, after a warm-up run so that compilation is not counted, and the best of three runs on the networks under 100 variables. The chi-square test runs on the sample of each network; Fisher's z on 5000 rows of a linear Gaussian model on the same graph; CD-NOD, with Fisher's z, on 6000 rows from three domains in which about a third of the variables change the mean of their noise. causalbase runs on one thread (`n_jobs=1`) and on every thread (`n_jobs=-1`); causal-learn has one, and its runs were stopped at 900 s. Seconds, with the number of tests causalbase ran and the speedup on one thread:
+`PC` and `CDNOD` against causal-learn 0.1.4.4's `pc` and `cdnod` with their defaults, at `alpha=0.05`, after a warm-up run so that compilation is not counted, and the best of three runs on the networks under 100 variables. The chi-square test runs on the sample of each network; Fisher's z on 5000 rows of a linear Gaussian model on the same graph; CD-NOD, with Fisher's z, on 6000 rows from three domains in which about a third of the variables change the mean of their noise. All of it ran on a laptop. causalbase runs on one thread (`n_jobs=1`) and on every thread (`n_jobs=-1`); causal-learn has one, and its runs were stopped at 900 s. Seconds, with the number of tests causalbase ran and the speedup on one thread:
 
 PC with the chi-square test:
 
@@ -150,13 +182,32 @@ GES and its scores were written inside fedcausal and went through three unreleas
 
 Both versions learn structures with the same number of edges and the same BDeu score on every network in the table. The prior was the first version's default, one parent expected per `n_rows - 1` candidates, which the second expresses as `expected_parents=(n_vars - 1) / (n_rows - 1)`.
 
-The third version, whose GES is the one in causalbase, counts families without sorting rows and completes the CPDAG over neighbour lists. With the same prior, measured back to back against the second:
+The third version, which causalbase had up to 0.3.0, counts families without sorting rows and completes the CPDAG over neighbour lists. With the same prior, measured back to back against the second:
 
-| Network | Variables | Second (s) | causalbase (s) | Speedup |
+| Network | Variables | Second (s) | causalbase 0.3.0 (s) | Speedup |
 |---|---:|---:|---:|---:|
 | pathfinder | 109 | 0.62 | 0.42 | 1.5x |
 | diabetes | 413 | 7.9 | 2.8 | 2.8x |
 | link | 724 | 17.3 | 1.6 | 11x |
 | munin | 1041 | 41.3 | 4.1 | 10x |
 
-Both learn the same CPDAG on all four. With the default prior a few networks (`win95pts` and `munin` in the first table) end at a different structure of the same score, up to rounding, because ties between equally good operators break differently now that the score sums its terms in another order.
+Both learn the same CPDAG on all four.
+
+After 0.3.0 the searches moved whole into compiled code. Seconds with 0.3.0 and with this version, on one thread of the same machine and the data of this page, with `max_iter=5` in `OrderSearch` and `FLOP`:
+
+| Data | GES | XGES | Hill climbing | OrderSearch | FLOP |
+|---|---:|---:|---:|---:|---:|
+| alarm | 0.23 → 0.07 | 0.86 → 0.16 | 0.18 → 0.05 | 7.48 → 0.88 | 2.04 → 1.02 |
+| win95pts | 0.44 → 0.14 | 4.23 → 0.65 | 0.35 → 0.11 | 26.5 → 6.39 | 12.1 → 4.66 |
+| andes | 1.23 → 0.44 | 16.2 → 1.78 | 1.23 → 0.39 | 116 → 8.22 | 41.1 → 22.6 |
+| pigs | 3.68 → 1.82 | 29.4 → 7.32 | 4.18 → 2.20 |  |  |
+| link | 7.74 → 3.72 |  |  |  |  |
+| Gaussian, 50 variables | 0.18 → 0.02 | 14.6 → 0.46 | 0.07 → 0.07 | 80.3 → 0.96 | 19.1 → 0.13 |
+| Gaussian, 100 variables | 0.39 → 0.04 | 30.2 → 1.11 | 0.13 → 0.13 | 144 → 2.01 | 70.1 → 0.28 |
+| Gaussian, 200 variables | 0.72 → 0.10 | 34.6 → 1.67 | 0.41 → 0.41 | 335 → 6.19 |  |
+| mildew | 0.14 → 0.07 |  |  |  |  |
+| pathfinder | 0.64 → 0.26 |  |  |  |  |
+| diabetes | 19.3 → 9.19 |  |  |  |  |
+| munin | 18.8 → 9.49 |  |  |  |  |
+
+Wherever a search ran with both versions it has the same score and SHD, except hill climbing on discrete data, which breaks ties differently: its SHD goes from 22 to 21 on `alarm`, 45 to 47 on `win95pts`, 152 to 51 on `andes` and 135 to 140 on `pigs`.

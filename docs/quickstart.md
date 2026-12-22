@@ -87,6 +87,18 @@ model.changing_  # the variables whose mechanisms change with it
 
 `test` is `"fisherz"` for continuous data and `"chisq"` or `"gsq"` for categorical data, and `alpha` the significance level. `max_cond_size` caps the conditioning sets, which bounds the number of tests when some variable keeps many neighbours.
 
+## See which edges the data support
+
+`Bootstrap` learns from many resamples of the rows with any estimator, and counts how often each edge comes back and in which direction:
+
+```python
+from causalbase import Bootstrap
+
+model = Bootstrap(GES(), n_resamples=100, random_state=0, n_jobs=-1).fit(bundle.data)
+model.edges_  # each edge found, its frequency and that of each direction
+model.graph(0.8)  # the edges in at least 80 % of the graphs
+```
+
 ## Tune like any scikit-learn estimator
 
 ```python

@@ -34,7 +34,55 @@ score.score_dag(dag)
 
 The score objects cache the families they compute, so one object should serve a whole search; they are not safe to share between threads.
 
-All four scores run on compiled kernels: BDeu has an engine of its own for the order searches, hill climbing, FLOP and the exact search, the discrete BIC counts with the same kernels as BDeu, and the two Gaussian scores factor the parents' block of their matrix with a Cholesky decomposition that drops a parent the others already determine, so collinear data do not break them. A search reaches its score through two methods, `local_score` and `local_scores_add` (the families of a node with one parent more, in one batch), which every `FamilyScore` has, so a score of one's own works with every search too. `n_jobs`, in every score and estimator, is the number of threads of those kernels (-1 for every thread numba has), and no result depends on it.
+All the scores run on compiled kernels: the discrete ones share those that count, and the two Gaussian scores factor the parents' block of their matrix with a Cholesky decomposition that drops a parent the others already determine, so collinear data do not break them. A search reaches its score through two methods, `local_score` and `local_scores_add` (the families of a node with one parent more, in one batch), which every `FamilyScore` has, so a score of one's own works with every search too. `n_jobs`, in every score and estimator, is the number of threads of those kernels (-1 for every thread numba has), and no result depends on it.
+
+## Background knowledge
+
+What is known of the graph before seeing the data goes into a `Knowledge`, which every estimator takes as `knowledge`, and what they learn agrees with it. Variables go by name or by column index.
+
+```python
+from causalbase import GES, Knowledge
+
+knowledge = Knowledge(
+    tiers=[["age", "sex"], ["smoking", "diet"], ["cancer"]],
+    required_arcs=[("smoking", "cancer")],
+    forbidden_arcs=[("diet", "smoking")],
+)
+GES(knowledge=knowledge).fit(frame)
+```
+
+| Parameter | What it says |
+|---|---|
+| `required`, `forbidden` | Pairs that are adjacent, or that are not, whatever the direction. |
+| `required_arcs`, `forbidden_arcs` | Arcs `(cause, effect)` that are in the graph, or that are not. |
+| `tiers` | Groups of variables in the order they happen: no arc goes from a group to an earlier one. A mapping from each variable to its moment works too, as in `tiers={"age": 0, "cancer": 2}`. Variables in no group are free, and arcs within a group are allowed. |
+| `roots` | Variables without causes, such as an assigned treatment. |
+| `leaves` | Variables without effects. |
+
+Knowledge that contradicts itself (a pair required and forbidden, required arcs that make a cycle) is refused with the reason before the search starts.
+
+The class of graphs that a search returns gets smaller too. Two DAGs that the data cannot tell apart may differ in an edge whose direction is known, so `cpdag_` holds the DAGs of the class that agree with the knowledge: the known directions, and those that follow from them by Meek's four rules. An edge it leaves undirected appears in both directions among those DAGs. `knowledge.class_of(true_dag)` is the same for a known DAG, which is what to compare `cpdag_` with when measuring errors.
+
+How each estimator applies it:
+
+* **GES and XGES** apply an operator only if some DAG of the class it leads to agrees with the knowledge. Both therefore move through classes that hold at least one possible DAG, as Larsen, Ekstrøm and Petersen ([2025](https://arxiv.org/abs/2502.06232)) do for tiers.
+* **OrderSearch and FLOP** search only the orders that some DAG that agrees can have, and give each variable its required parents and no forbidden one.
+* **HillClimbing** discards the moves that would break it.
+* **ExactSearch** scores only the parent sets allowed, so it returns the best of the networks that agree. Tiers make it faster, since most sets need not be scored.
+* **PC and CDNOD** never test a required pair, condition only on variables that may be parents of one of the two ends, and orient the known edges before the colliders. With a sample this means fewer tests, and it may keep edges that a test given a later variable would have removed.
+* **RCD** takes as the next source only a variable whose known causes are already in the order, and estimates coefficients for the allowed arcs only; the required ones are not penalised.
+
+How much it helps depends on how much the data leave open. Below, the SHD between the learned class and the true one, without knowledge and with the variables split into four tiers of equal size that follow the true network, on one sample of 5000 rows each:
+
+| Data | GES | XGES | HillClimbing | PC |
+|---|---:|---:|---:|---:|
+| Gaussian, 50 variables | 51 → 13 | 0 → 0 | 79 → 15 | 62 → 32 |
+| Gaussian, 100 variables | 87 → 11 | 0 → 0 | 141 → 54 | 50 → 37 |
+| `alarm` | 4 → 2 | 2 → 2 | 21 → 17 | 4 → 3 |
+| `win95pts` | 37 → 29 | 12 → 14 | 47 → 31 | 72 → 51 |
+| `andes` | 51 → 51 | 51 → 51 | 51 → 51 | 188 → 160 |
+
+With tiers more edges have a direction, so more can be wrong: that is the case of XGES on `win95pts`, which joins the same variables both times. The order searches also have fewer orders to visit, and `OrderSearch` takes from a third to a half of the time on these data. A short search can end lower than without tiers, since it has fewer ways out of a local optimum; more iterations help.
 
 ## GES
 
@@ -54,6 +102,7 @@ GES(
     forbidden=None,
     one_edge_faithfulness=False,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
@@ -69,6 +118,7 @@ GES(
 | `max_t_size` | `None` | Largest set of neighbours an Insert orients into its head. `None` tries every set that can be valid, as Chickering defines the operator. |
 | `one_edge_faithfulness` | `False` | Join two variables only if the score finds them dependent on their own, as fGES does (Ramsey et al., 2017). |
 | `n_jobs` | `1` | Threads of the score's compiled kernels, -1 for all; the result does not depend on it. |
+| `knowledge` | `None` | What is known of the graph beforehand; see [Background knowledge](#background-knowledge). |
 
 **The structure prior.** Over twelve networks from 5 to 223 variables, three samples each, one expected parent lowers the summed SHD against the true networks from 659 to 523. The gain grows with the network: `win95pts` drops from 80 to 40, `andes` from 104 to 60. Below about 30 variables the two priors give the same structures.
 
@@ -80,14 +130,14 @@ GES(
 
 **Model selection.** `score(X)` is the mean log likelihood per row of held-out data under the learned DAG, its parameters learned from the training rows: the Bayesian predictive likelihood with a BDeu prior of equivalent sample size `ess` on categorical data, which is the same for every DAG of the equivalence class, and the maximum-likelihood linear Gaussian model on continuous data. scikit-learn's parameter searches use it, so `GridSearchCV(GES(), {"expected_parents": [0.5, 1, 2]}).fit(frame)` picks the prior on held-out rows. `causalbase.scores.log_likelihood(dag, train, test)` is the same number for any DAG.
 
-**Background knowledge.** `GES(required=[("smoking", "cancer")], forbidden=[("age", "sex")])` keeps the first pair adjacent and never joins the second; pairs are given by name or column index. Knowledge fixes adjacency, not direction: a search over equivalence classes decides directions from the data. The functional form, `causalbase.search.ges(score, initial_graph=None, ...)`, also takes `candidates`, a set of ordered pairs to restrict the search to, and runs either phase alone.
+**Background knowledge.** `GES(knowledge=...)` takes a `Knowledge`, as every estimator does; see [Background knowledge](#background-knowledge). `required` and `forbidden` are a shorthand for its pairs without a direction. The functional form, `causalbase.search.ges(score, initial_graph=None, ...)`, also takes `candidates`, a set of ordered pairs to restrict the search to, and runs either phase alone.
 
 ### How it is made fast
 
-* **Scoring.** BDeu and BIC are computed by compiled kernels. The families an Insert compares share their parents, so the rows are grouped once by the configuration of those parents, labelled densely in order of first occurrence so that any number of parents is exact, and each candidate parent is then counted without sorting: with bitsets when the table is small, in one pass over the rows otherwise, the candidates in parallel. The score is summed over the distinct cell counts, so `log Gamma` is evaluated once per count value, and a family scores the same, bit for bit, whether it is counted in a batch or alone. The Gaussian scores factor the shared parents once and score each candidate from the factor, with two inner products. Families are cached.
+* **Scoring.** The families an Insert compares share their parents, so the rows are grouped once by the configuration of those parents, and each candidate parent is then counted within the groups, without sorting: with bitsets of its values when the groups are few, in one pass over the rows otherwise. The terms of the score are read from a table by count and summed exactly, so a family scores the same, bit for bit, whether it is counted in a batch or alone, and whichever way it is counted. The Gaussian scores factor the shared parents once and score each candidate from the factor, with two inner products. Every score is kept in hash tables that the compiled search reads, and the search leaves compiled code only to ask for the families they lack.
 * **Evaluating operators.** Operators are evaluated a child at a time. Every candidate parent with the same neighbours in common with the child shares its candidate subsets, so one traversal of the graph decides the path condition for all of them. The subsets are grown as cliques, so the ones that cannot be valid are never visited, and a restriction to candidate pairs (the screen of `one_edge_faithfulness`, say) removes the other parents before anything is counted.
 * **Re-scoring.** After a step only the children whose neighbourhood changed, or one of whose undirected neighbours did, are re-scored. Validity also depends on paths elsewhere in the graph, so the best operator is re-checked before it is applied, and when nothing improves every child is re-scored once more before the phase stops. Each phase therefore ends where no operator of its own kind improves the score: no Insert after the forward phase, no Delete after the backward one. An Insert may improve again once the backward phase has removed edges; XGES, below, is the search that ends where no operator of any kind does.
-* **Completion.** After each step the graph is completed to its CPDAG with a compiled Dor-Tarsi extension and Chickering's (1995) edge labelling, both over neighbour and parent lists, and only the pairs whose marks changed are written back.
+* **Completion.** After each step the graph is completed to its CPDAG with a Dor-Tarsi extension and Chickering's (1995) edge labelling, both over neighbour and parent lists, and only the pairs whose marks changed are written back.
 
 ## XGES
 
@@ -108,12 +158,13 @@ XGES(
     one_edge_faithfulness=False,
     extended=True,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
 The options are those of `GES`; `extended=False` runs XGES-0 alone. Both keep GES's guarantee: with a consistent score and enough data, they return the true equivalence class.
 
-XGES-0 takes up to two thirds more time than GES on the discrete networks and up to twice as long on continuous data, since every step re-scores the Deletes and Reverses of the children it touches as well as the Inserts; XGES takes from a few times to some forty times GES's time on the discrete networks, and more on dense continuous graphs. On continuous data from random graphs both are much closer to the truth than GES, and XGES recovers the true class almost exactly up to three edges per variable. On the discrete networks XGES-0 gains on `alarm`, `win95pts` and `munin` and stays within a few edges of GES elsewhere, and XGES gains most on `insurance` and `win95pts` but loses on `pathfinder`, where a higher BDeu score goes with a structure further from the true one. The figures are in [Benchmarks](benchmarks.md).
+XGES-0 takes up to a third more time than GES on the discrete networks and up to two thirds more on continuous data, since every step re-scores the Deletes and Reverses of the children it touches as well as the Inserts; XGES takes from 2 to 13 times as long as GES on the discrete networks, and more on dense continuous graphs, where GES is fastest. On continuous data from random graphs XGES is much closer to the truth than GES, so it is the one to start from there. On the discrete networks XGES-0 gains on `alarm`, `win95pts` and `munin` and stays close to GES elsewhere, and XGES gains most on `insurance`, `win95pts`, `link` and `munin` but loses on `pathfinder`, where a higher BDeu score goes with a structure further from the true one. The figures are in [Benchmarks](benchmarks.md).
 
 A forced deletion starts from what it changed, since the rest of the graph is already at XGES-0's optimum, and an Insert or Reverse can only become valid where the deletion cut a path, so each trial re-scores the children from which a changed node can be reached instead of every child. An accepted trial is followed by a full XGES-0 pass. As in the authors' code, a bar stays once its deletion is accepted (their paper lifts it after the trial); because a bar can then hold back an improving operator, the search ends with XGES-0 free of bars and starts over if that improves, so the result is a local optimum for Delete, Reverse and Insert alike.
 
@@ -137,6 +188,7 @@ OrderSearch(
     time_limit=60.0,
     random_state=None,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
@@ -150,7 +202,7 @@ OrderSearch(
 
 ## FLOP
 
-FLOP (Wienöbst, Henckel and Weichwald, 2026) is another search over orders, here on any of the scores, BDeu by default, where the original uses the Gaussian BIC. It differs from `OrderSearch` in the scorer and the moves. For each node it runs a non-greedy grow-shrink, warm-started from the node's previous parents: candidates are visited in random order and any that improves is added, then any parent whose removal improves is removed. Its local search reinserts every variable at its best position, visiting them in their current order, and its iterated search kicks the best order with `round(ln p)` random swaps, rebuilds the parent sets from scratch, and moves only to a strictly better order. It does not end its local searches with GES.
+FLOP (Wienöbst, Henckel and Weichwald, 2026) is another search over orders, here on any of the scores, BDeu by default, where the original uses the Gaussian BIC. It differs from `OrderSearch` in the scorer and the moves. For each node it runs a non-greedy grow-shrink, warm-started from the node's previous parents: candidates are visited in random order and any that improves is added, then any parent whose removal improves is removed. Its local search reinserts every variable at its best position, visiting them in their current order, and its iterated search kicks the best order with `round(ln p)` random swaps, rebuilds the parent sets from scratch, and moves only to a strictly better order. It does not end its local searches with GES. With the Gaussian scores the whole search runs in compiled code.
 
 ```python
 FLOP(
@@ -165,6 +217,7 @@ FLOP(
     time_limit=60.0,
     random_state=None,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
@@ -189,6 +242,7 @@ HillClimbing(
     time_limit=None,
     random_state=None,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
@@ -216,10 +270,11 @@ ExactSearch(
     max_parents=None,
     time_limit=None,
     n_jobs=1,
+    knowledge=None,
 )
 ```
 
-Time and memory grow as `p 2^p`, and compiled kernels walk the parent sets of every score on `n_jobs` threads. For BDeu and the discrete BIC they count the rows of each set: the 20 variables of `child` take about eight minutes on one thread, most of it scoring parent sets, and 27 variables need about 6 GB of memory. The counts are 16-bit, so data of 32768 rows or more, or with more than 255 levels, goes through the score's own batches instead, more slowly. The Gaussian scores move from a set to its extension by one elimination step on their matrix, which costs about a tenth of a microsecond per set: 20 variables take a second or two. A score of one's own is walked in Python, one batch of extensions per set.
+Time and memory grow as `p 2^p`, and compiled kernels walk the parent sets of every score on `n_jobs` threads. For BDeu and the discrete BIC they count the rows of each set: the 20 variables of `child` take about a quarter of an hour on one thread of the machine of the [benchmarks](benchmarks.md), most of it scoring parent sets, and 27 variables need about 6 GB of memory. The counts are 16-bit, so data of 32768 rows or more, or with more than 255 levels, goes through the score's own batches instead, more slowly. The Gaussian scores move from a set to its extension by one elimination step on their matrix, which costs about a tenth of a microsecond per set: 20 variables take a second or two. A score of one's own is walked in Python, one batch of extensions per set.
 
 Each score prunes with a bound of its own. On BDeu, every factor of the marginal likelihood written as a Polya urn is at most 1, which bounds a superset by its number of non-empty cells. On the discrete BIC, the log likelihood is at most 0, so the penalty of one more parent alone bounds every superset (de Campos and Ji, 2011). On the Gaussian BIC, no family of a node is more likely than the one with every other variable as a parent, so that likelihood, less the penalty, bounds them. BGe has no bound here, since its marginal likelihood carries no penalty term to compare with, so every parent set is scored; the result is still the optimum.
 
@@ -230,7 +285,7 @@ With `max_parents`, the search is an integer program in the style of GOBNILP (Cu
 Unlike the searches above, `RCD` scores no graph. It assumes a linear structural equation model `x = Bx + e` with `B` acyclic and non-Gaussian noise, which makes the causal order identifiable, and reads that order off the third- and fourth-order cumulants of the data. Under Gaussian noise every DAG of a Markov equivalence class fits the data equally well and no method of this kind can recover the order, so such data are better left to `GES(criterion="gaussian_bic")`.
 
 ```python
-RCD(method="exact", order=4, pruning="adaptive_lasso", lambda_selection="fixed")
+RCD(method="exact", order=4, pruning="adaptive_lasso", lambda_selection="fixed", knowledge=None)
 ```
 
 The data are reduced to moment sums about the column means, and from them to unbiased cumulant estimates (the k-statistics). For a pair of variables, a tau discriminator measures how much their joint cumulants depart from what they would be if the first were a cause of the second; summed over the other variables, the smallest total marks the most exogenous variable, the source. `order=4` uses the fourth-order discriminator, which needs excess kurtosis in the noise, and `order=3` the third-order one, which needs skew. What follows each source is what `method` sets:
@@ -263,7 +318,7 @@ The moment sums of each chunk are taken about the chunk's own mean and moved exa
 `PC` is the constraint-based counterpart of GES (Spirtes, Glymour and Scheines, 2000). It starts from the complete graph and removes the edge between two variables as soon as a conditional independence test finds them independent given some set of their neighbours; the sets are tried by levels, all those of size 0, then of size 1, and so on while some variable has enough neighbours. The unshielded triples `x - y - z` (with `x` and `z` apart) whose middle node is not among the sets that separated the ends become colliders `x -> y <- z`, and Meek's rules orient what follows from them. Under faithfulness and with correct tests the result is the CPDAG of the true DAG, the same class GES returns.
 
 ```python
-PC(alpha=0.05, test="fisherz", max_cond_size=None, n_jobs=1)
+PC(alpha=0.05, test="fisherz", max_cond_size=None, n_jobs=1, knowledge=None)
 ```
 
 | `test` | Test | Data |
@@ -310,3 +365,25 @@ model.augmented_cpdag_  # the same with C, its last node
 `c` is an array with one value per row, or the name or position of a column of `X`, which is then taken out of the variables. The test runs on C as on any other variable. With the discrete tests each value of C is a level. With Fisher's z C is read as a number, so the test sees changes that are linear in it, which is any change when there are two domains; with several domains whose changes do not follow their numbering, a discrete test, or one variable per domain, suits it better. `cdnod(test, context=-1)` is the function behind the estimator, on a test whose data hold C as a column.
 
 The paper's third step, which orients the edges between two changing variables by the independence of their changes, needs kernel embeddings of the changing mechanisms and is not implemented (nor is it in causal-learn); those edges are oriented by the rules above only. As with PC, `tests/constraint/test_causallearn.py` checks that causal-learn's `cdnod` returns the same graph on the same problems, and the d-separation oracle that CD-NOD returns the class of the augmented DAG with every edge at C directed out of it.
+
+## Bootstrap
+
+A search returns one graph and does not say which of its edges a slightly different sample would have kept. `Bootstrap` fits any estimator to resamples of the rows and counts, for each pair of variables, the graphs in which they are adjacent, and in how many of those the edge has each direction.
+
+```python
+Bootstrap(
+    estimator,
+    n_resamples=100,
+    sample_size=1.0,
+    replace=True,
+    threshold=0.5,
+    n_jobs=1,
+    random_state=None,
+)
+```
+
+`edges_` lists the edges with their frequencies, `edge_frequencies_` and `arrow_frequencies_` have them as matrices, and `graph_` keeps the edges at least as frequent as `threshold`; `graph(threshold)` gives the graph for another threshold without learning again. An edge takes a direction there when more than half of the graphs that have it agree on one, so the result summarises the graphs and need not be an equivalence class.
+
+Resamples drawn with replacement repeat rows, which scores and tests take for new evidence, so some edges come back often that the data do not support. `replace=False` with `sample_size=0.5` learns from halves of the data instead, which usually brings back fewer false edges and misses more of the weak true ones. The threshold matters at least as much. GES adds false edges on continuous data, and most of them come and go between resamples: with 100 linear Gaussian variables, 2000 rows and 50 resamples, the SHD to the true class is 80 for GES on the whole data, 40 for the edges in half of the graphs and 29 for those in 80 % of them. XGES, which already makes few such mistakes, gains nothing in accuracy, and there the frequencies only tell how firm each edge is.
+
+`n_jobs` learns several graphs at once, in threads, with the same result.

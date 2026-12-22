@@ -17,9 +17,12 @@ causalbase learns the structure of Bayesian networks from data: which variables 
 
 ```bash
 pip install "causalbase[plot]"
+python -m causalbase compile
 ```
 
-causalbase needs Python 3.10 or later, NumPy, SciPy, pandas and Numba; the `plot` extra adds matplotlib for the figures, `exact` adds SCIP, for the integer program of `ExactSearch` under a parent limit, and `fusion` adds OR-Tools, for the pairs of graphs that the fusion similarity `fsim` does not settle by search. The kernels are compiled the first time they are used and cached on disk, so the first fit in a new environment takes a few seconds longer than the next ones.
+The second command compiles the kernels for your processor, which takes about a minute and is needed once. `pip` cannot run it for you; if you skip it, everything works the same, but the first fit of each estimator has to compile what it uses.
+
+causalbase needs Python 3.10 or later, NumPy, SciPy, pandas and Numba; the `plot` extra adds matplotlib for the figures, `exact` adds SCIP, for the integer program of `ExactSearch` under a parent limit, and `fusion` adds OR-Tools, for the pairs of graphs that the fusion similarity `fsim` does not settle by search.
 
 ## Quick start
 
@@ -35,7 +38,7 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, and PC and CD-NOD on data from several regions.
+Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, and PC and CD-NOD on data from several regions.
 
 ## The estimators
 
@@ -64,11 +67,30 @@ result = order_search(score, max_iter=20, random_state=0)
 result.dag, result.score, result.trace  # trace: when the best score improved
 ```
 
+What is known beforehand goes in a `Knowledge`, which every estimator takes: arcs that must or cannot be there, and the order of the variables in time.
+
+```python
+from causalbase import Knowledge
+
+known = Knowledge(
+    tiers=[["age", "sex"], ["smoking"], ["cancer"]], required_arcs=[("smoking", "cancer")]
+)
+GES(knowledge=known)
+```
+
+`Bootstrap` takes any of the estimators, learns from many resamples of the rows, and says how often each edge comes back and in which direction:
+
+```python
+from causalbase import Bootstrap
+
+Bootstrap(GES(), n_resamples=100, random_state=0).fit(bundle.data).edges_
+```
+
 Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 samples of each of the 24 discrete networks of bnlearn's repository and of the 202 of bnRep, and keeps them in a local cache.
 
 ## Speed
 
-GES counts in compiled code, checks paths and completes the CPDAG over neighbour lists, and re-scores after each step only the part of the graph the step changed. On a laptop it learns `andes` (223 variables, 5000 rows) in under half a second and `munin` (1041 variables) in about 4 s; causal-learn's GES takes 53 s on `alarm` and does not finish `andes` in half an hour. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, for every estimator.
+The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
 
 ## Documentation
 

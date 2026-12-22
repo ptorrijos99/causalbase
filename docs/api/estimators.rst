@@ -5,7 +5,7 @@ Estimators
 Every estimator is importable from ``causalbase`` itself. Hyperparameters go
 to the constructor, :meth:`fit` learns, and the results end in an underscore.
 They share one interface: the score's parameters first (``criterion``
-names the score), ``n_jobs`` last, ``fit(X, initial_graph=None)``, and the
+names the score), ``n_jobs`` and ``knowledge`` last, ``fit(X, initial_graph=None)``, and the
 same results. Each runs a function listed under :doc:`searches`, which
 returns a :class:`~causalbase.search.SearchResult`. :class:`~causalbase.constraint.PC`
 and :class:`~causalbase.constraint.CDNOD` take a conditional independence test
@@ -27,3 +27,21 @@ are under :doc:`constraint`.
    lingam.RCD
    constraint.PC
    constraint.CDNOD
+
+Background knowledge
+====================
+
+.. autosummary::
+   :toctree: generated/
+   :template: class.rst
+
+   Knowledge
+
+Compilation
+===========
+
+.. autosummary::
+   :toctree: generated/
+   :template: function.rst
+
+   compile_kernels

@@ -38,7 +38,7 @@ for name, model in estimators.items():
 # The same comparison, drawn for the worst and the best of them. Given the true
 # network, :func:`~causalbase.plot.plot_graph` puts the nodes where the true
 # network has them, so the two drawings line up and the errors stand out:
-# yellow edges in the wrong direction, red ones that should not be there, and
+# orange edges in the wrong direction, red ones that should not be there, and
 # grey dashes for those the search missed.
 
 hill = estimators["Hill climbing"]

@@ -29,7 +29,7 @@ plot_graph(model, title="Learned by GES")
 
 # %%
 # Given the true network, the same drawing colours each edge: blue if the
-# learned class has it as the true class does, yellow if it is in the wrong
+# learned class has it as the true class does, orange if it is in the wrong
 # direction, red if it should not be there, and dashed grey if it is missing.
 # The nodes keep the places of the true network.
 
