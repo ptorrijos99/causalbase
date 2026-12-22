@@ -1,9 +1,10 @@
 """Exceptions raised by causalbase.
 
-A cycle in a :class:`~causalbase.graph.DAG` and reading an estimator's results
-before ``fit`` derive from :class:`CausalBaseError`, so callers can catch them
-with one ``except``. An invalid argument or input raises :class:`ValueError`
-(or :class:`ConfigurationError`, which is one), and a wrong kind of input
+A cycle in a :class:`~causalbase.graph.DAG`, reading an estimator's results
+before ``fit`` and an effect that the graph does not determine derive from
+:class:`CausalBaseError`, so callers can catch them with one ``except``. An
+invalid argument or input raises :class:`ValueError` (or
+:class:`ConfigurationError`, which is one), and a wrong kind of input
 :class:`TypeError`.
 """
 
@@ -14,6 +15,7 @@ __all__ = [
     "ConfigurationError",
     "CycleError",
     "NotFittedError",
+    "NotIdentifiedError",
 ]
 
 
@@ -40,4 +42,11 @@ class NotFittedError(CausalBaseError, AttributeError):
 
     Also an :class:`AttributeError`, so ``hasattr`` and scikit-learn's
     checks treat an unfitted result as missing.
+    """
+
+
+class NotIdentifiedError(CausalBaseError, ValueError):
+    """The graph does not say what a causal effect is, however many data there are.
+
+    Also a :class:`ValueError`.
     """

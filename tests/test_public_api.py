@@ -12,6 +12,7 @@ SUBPACKAGES = [
     "causalbase",
     "causalbase.constraint",
     "causalbase.data",
+    "causalbase.effects",
     "causalbase.exact",
     "causalbase.exceptions",
     "causalbase.graph",

@@ -18,7 +18,9 @@ Ten estimators cover the common cases:
 
 All of them take what is known beforehand (arcs, forbidden arcs, an order in
 time) as a :class:`Knowledge`. :class:`Bootstrap` learns with any of them from
-many resamples of the data and counts how often each edge comes back.
+many resamples of the data and counts how often each edge comes back, and
+:mod:`causalbase.effects` estimates how much one variable changes another in a
+known or learned graph.
 
 Each score-based estimator takes any of the five scores by name
 (``criterion``): BDeu, BDs or BIC on discrete data, the Gaussian BIC or BGe on
