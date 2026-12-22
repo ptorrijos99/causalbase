@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from causalbase.data import ContinuousDataset, DiscreteDataset
+from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
+from causalbase.data._blocks import check_degree
+from causalbase.data._incomplete import Incomplete
+from causalbase.data._moments import moments
 from causalbase.scores._kernels import family_score, make_work
-from causalbase.scores.gaussian import _covariance
 
 if TYPE_CHECKING:
     from causalbase.graph import DAG
@@ -19,10 +21,11 @@ __all__ = ["log_likelihood"]
 
 def log_likelihood(
     dag: DAG,
-    train: DiscreteDataset | ContinuousDataset,
-    test: DiscreteDataset | ContinuousDataset,
+    train: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete,
+    test: DiscreteDataset | ContinuousDataset | MixedDataset,
     *,
     ess: float = 1.0,
+    degree: int = 3,
 ) -> float:
     """Return the log likelihood of `test`'s rows under `dag`, its parameters learned from `train`.
 
@@ -30,17 +33,22 @@ def log_likelihood(
     of equivalent sample size `ess`: the marginal likelihood of `train` and
     `test` together divided by that of `train`, which is the same for every
     DAG of an equivalence class. Continuous data gets the likelihood of a
-    linear Gaussian model fitted to `train` by maximum likelihood.
+    linear Gaussian model fitted to `train` by maximum likelihood. Mixed data
+    gets that of the same model, with the indicators of the levels as the
+    columns of a category, and the powers of the amounts among the parents (see
+    :class:`~causalbase.scores.MixedBICScore`): it compares structures, and its
+    value is not the probability of the categories.
 
     Parameters
     ----------
     dag : DAG
         The structure.
-    train, test : DiscreteDataset or ContinuousDataset
-        Over the same variables, both discrete with the same levels or both
-        continuous.
+    train, test : DiscreteDataset, ContinuousDataset or MixedDataset
+        Over the same variables, of the same kind and with the same levels.
     ess : float, default=1.0
         Equivalent sample size of the BDeu prior, for discrete data.
+    degree : int, default=3
+        Highest power of the amounts as parents, for mixed data.
 
     Returns
     -------
@@ -58,9 +66,14 @@ def log_likelihood(
         if train.categories != test.categories:
             raise ValueError("train and test must encode every variable with the same levels")
         return _discrete(dag, train, test, ess)
-    if isinstance(train, ContinuousDataset) and isinstance(test, ContinuousDataset):
-        return _gaussian(dag, train, test)
-    raise ValueError("train and test must both be discrete or both continuous")
+    kind = train.filled if isinstance(train, Incomplete) else train
+    if isinstance(kind, ContinuousDataset) and isinstance(test, ContinuousDataset):
+        return _gaussian(dag, train, test)  # type: ignore[arg-type]
+    if isinstance(kind, MixedDataset) and isinstance(test, MixedDataset):
+        if kind.categories != test.categories:
+            raise ValueError("train and test must encode every variable with the same levels")
+        return _mixed(dag, train, test, degree)  # type: ignore[arg-type]
+    raise ValueError("train and test must be of the same kind: discrete, continuous or mixed")
 
 
 def _discrete(dag: DAG, train: DiscreteDataset, test: DiscreteDataset, ess: float) -> float:
@@ -77,11 +90,10 @@ def _discrete(dag: DAG, train: DiscreteDataset, test: DiscreteDataset, ess: floa
     return float(total)
 
 
-def _gaussian(dag: DAG, train: ContinuousDataset, test: ContinuousDataset) -> float:
+def _gaussian(dag: DAG, train: ContinuousDataset | Incomplete, test: ContinuousDataset) -> float:
     if train.n_rows == 0:
         raise ValueError("the training data has no rows")
-    mean = train.values.mean(axis=0)
-    cov = _covariance(train.values)
+    _, mean, cov, _ = moments(train)
     centred = test.values - mean
     total = 0.0
     for v in range(dag.num_nodes):
@@ -95,4 +107,41 @@ def _gaussian(dag: DAG, train: ContinuousDataset, test: ContinuousDataset) -> fl
         variance = max(variance, 1e-12 * max(float(cov[v, v]), 1e-12))
         total -= test.n_rows / 2 * math.log(2 * math.pi * variance)
         total -= float(residual @ residual) / (2 * variance)
+    return total
+
+
+def _mixed(dag: DAG, train: MixedDataset | Incomplete, test: MixedDataset, degree: int) -> float:
+    check_degree(degree)
+    if train.n_rows == 0:
+        raise ValueError("the training data has no rows")
+    _, mean, cov, blocks = moments(train, degree)
+    assert blocks is not None
+    start = blocks.start
+    centred = blocks.columns(test) - mean
+    total = 0.0
+    for v in range(dag.num_nodes):
+        # An amount by its first column alone, itself: a likelihood then depends on
+        # the degree only through the parents.
+        size = int(start[v + 1] - start[v])
+        own = np.arange(start[v], start[v] + (size if test.discrete[v] else min(size, 1)))
+        if own.size == 0:
+            continue
+        cols = np.concatenate(
+            [
+                np.zeros(0, dtype=np.int64),
+                *(np.arange(start[u], start[u + 1]) for u in sorted(dag.parents(v))),
+            ]
+        )
+        left = cov[np.ix_(own, own)] + 1e-12 * np.diag(np.diag(cov)[own])
+        rest = centred[:, own]
+        if cols.size:
+            scale = np.sqrt(np.diag(cov)[cols])
+            shared = cov[np.ix_(cols, own)] / scale[:, np.newaxis]
+            beta = np.linalg.lstsq(
+                cov[np.ix_(cols, cols)] / np.outer(scale, scale), shared, rcond=1e-12
+            )[0]
+            left = left - shared.T @ beta
+            rest = rest - (centred[:, cols] / scale) @ beta
+        total -= len(rest) / 2 * (own.size * math.log(2 * math.pi) + np.linalg.slogdet(left)[1])
+        total -= float(np.sum(rest * np.linalg.solve(left, rest.T).T)) / 2
     return total

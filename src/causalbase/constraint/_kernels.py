@@ -2,7 +2,7 @@
 
 A level of the skeleton search tests each ordered pair ``(x, y)`` of adjacent
 variables given every subset of a fixed size of the other neighbours of
-``x``. :func:`fisher_level` and :func:`discrete_level` run a whole level in one
+``x``. :func:`fisher_level`, :func:`discrete_level` and :func:`mixed_level` run a whole level in one
 call, one pair per task over numba's threads, and write each pair's outcome to
 its own row, so the result depends neither on the number of threads nor on
 their scheduling.
@@ -39,6 +39,11 @@ __all__ = [
     "fisher_level_parallel",
     "fisher_pair",
     "fisher_statistic",
+    "mixed_level",
+    "mixed_level_parallel",
+    "mixed_pair",
+    "mixed_statistic",
+    "statistic_with_gaps",
 ]
 
 PIVOT = 1e-12
@@ -300,7 +305,7 @@ def fisher_pair(
 @helper
 def _fisher_pairs(
     R: np.ndarray,
-    n_rows: int,
+    n_rows: np.ndarray,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -321,7 +326,7 @@ def _fisher_pairs(
         x, y = xs[t], ys[t]
         cand = _candidates(nbr, deg, x, y)
         skip = adj[y] if x > y else nothing
-        f, k = fisher_pair(R, n_rows, x, y, cand, depth, alpha, used[t], first[t], skip)
+        f, k = fisher_pair(R, n_rows[x, y], x, y, cand, depth, alpha, used[t], first[t], skip)
         found[t] = f
         n_tests[t] = k
 
@@ -329,7 +334,7 @@ def _fisher_pairs(
 @njit(cache=True, nogil=True)
 def fisher_level(
     R: np.ndarray,
-    n_rows: int,
+    n_rows: np.ndarray,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -347,7 +352,8 @@ def fisher_level(
     The candidates of a pair are the neighbours of ``xs[t]`` in `nbr` but
     ``ys[t]``, and ``used[t]`` refers to their positions. `adj` is the
     adjacency of the level, from which the upper end of a pair skips the
-    subsets the lower end tests.
+    subsets the lower end tests. ``n_rows[x, y]`` is the
+    number of rows with both variables.
     """
     _fisher_pairs(
         R, n_rows, adj, nbr, deg, xs, ys, depth, alpha, found, first, used, n_tests, 0, xs.shape[0]
@@ -357,7 +363,7 @@ def fisher_level(
 @njit(cache=True, nogil=True, parallel=True)
 def fisher_level_parallel(
     R: np.ndarray,
-    n_rows: int,
+    n_rows: np.ndarray,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -602,6 +608,45 @@ def _xy_codes(data: np.ndarray, x: int, y: int, cy: int) -> np.ndarray:
 
 
 @njit(cache=True, nogil=True)
+def _rows_with(data: np.ndarray, x: int, y: int, cond: np.ndarray) -> np.ndarray:
+    """Return the rows of `data` that have `x`, `y` and all of `cond`: no negative code."""
+    n = data.shape[0]
+    rows = np.empty(n, np.int64)
+    k = 0
+    for r in range(n):
+        if data[r, x] < 0 or data[r, y] < 0:
+            continue
+        whole = True
+        for v in cond:
+            if data[r, v] < 0:
+                whole = False
+                break
+        if whole:
+            rows[k] = r
+            k += 1
+    return rows[:k]
+
+
+@njit(cache=True, nogil=True)
+def statistic_with_gaps(
+    data: np.ndarray, card: np.ndarray, x: int, y: int, cond: np.ndarray, g_square: bool
+) -> tuple:
+    """Return :func:`discrete_statistic` over the rows that have every variable of the test."""
+    rows = _rows_with(data, x, y, cond)
+    part = np.empty((rows.shape[0], cond.shape[0] + 2), data.dtype)
+    cols = np.empty(cond.shape[0] + 2, np.int64)
+    cols[0] = min(x, y)
+    cols[1] = max(x, y)
+    cols[2:] = cond
+    for c in range(cols.shape[0]):
+        for i in range(rows.shape[0]):
+            part[i, c] = data[rows[i], cols[c]]
+    return discrete_statistic(
+        np.asfortranarray(part), card[cols], 0, 1, np.arange(2, cols.shape[0]), g_square
+    )
+
+
+@njit(cache=True, nogil=True)
 def discrete_statistic(
     data: np.ndarray, card: np.ndarray, x: int, y: int, cond: np.ndarray, g_square: bool
 ) -> tuple:
@@ -645,11 +690,16 @@ def discrete_pair(
     depth: int,
     alpha: float,
     g_square: bool,
+    gaps: bool,
     used: np.ndarray,
     first: np.ndarray,
     skip: np.ndarray,
 ) -> tuple:
-    """Do what :func:`fisher_pair` does, with the chi-square or the G-test."""
+    """Do what :func:`fisher_pair` does, with the chi-square or the G-test.
+
+    With `gaps`, a negative code is a missing value, and each test leaves out
+    the rows that lack one of its variables.
+    """
     m = cand.shape[0]
     if depth > m:
         return False, 0
@@ -679,30 +729,34 @@ def discrete_pair(
             cond[i] = cand[idx[i]]
         valid = min(valid, start)
         if not _skipped(cond, skip):
-            if not ready:
-                ready = True
-                xy = _xy_codes(data, lo, hi, cy)
-                prefix = np.zeros((depth + 1, n), np.int64)
-                labels = np.empty(n, np.int64)
-            for i in range(valid, depth):
-                v = cond[i]
-                c = card[v]
-                if size[i] < 0 or size[i] > _MAX_INDEX // c:
-                    size[i + 1] = -1
-                else:
-                    size[i + 1] = size[i] * c
-                    for r in range(n):
-                        prefix[i + 1, r] = prefix[i, r] * c + data[r, v]
-            valid = depth
-            if size[depth] >= 0:
-                ids = prefix[depth]
-                n_cfg = size[depth]
+            if gaps:
+                n_tests += 1
+                _, _, p = statistic_with_gaps(data, card, lo, hi, cond, g_square)
             else:
-                ids, n_cfg = _overflow_ids(data, card, cond)
-            n_tests += 1
-            _, _, p, seen, slot, table = _count_and_test(
-                xy, cx, cy, ids, n_cfg, g_square, labels, seen, slot, n_tests, table
-            )
+                if not ready:
+                    ready = True
+                    xy = _xy_codes(data, lo, hi, cy)
+                    prefix = np.zeros((depth + 1, n), np.int64)
+                    labels = np.empty(n, np.int64)
+                for i in range(valid, depth):
+                    v = cond[i]
+                    c = card[v]
+                    if size[i] < 0 or size[i] > _MAX_INDEX // c:
+                        size[i + 1] = -1
+                    else:
+                        size[i + 1] = size[i] * c
+                        for r in range(n):
+                            prefix[i + 1, r] = prefix[i, r] * c + data[r, v]
+                valid = depth
+                if size[depth] >= 0:
+                    ids = prefix[depth]
+                    n_cfg = size[depth]
+                else:
+                    ids, n_cfg = _overflow_ids(data, card, cond)
+                n_tests += 1
+                _, _, p, seen, slot, table = _count_and_test(
+                    xy, cx, cy, ids, n_cfg, g_square, labels, seen, slot, n_tests, table
+                )
             if p > alpha:
                 if not found:
                     first[:depth] = cond
@@ -719,6 +773,7 @@ def _discrete_pairs(
     data: np.ndarray,
     card: np.ndarray,
     g_square: bool,
+    gaps: bool,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -740,7 +795,7 @@ def _discrete_pairs(
         cand = _candidates(nbr, deg, x, y)
         skip = adj[y] if x > y else nothing
         f, k = discrete_pair(
-            data, card, x, y, cand, depth, alpha, g_square, used[t], first[t], skip
+            data, card, x, y, cand, depth, alpha, g_square, gaps, used[t], first[t], skip
         )
         found[t] = f
         n_tests[t] = k
@@ -751,6 +806,7 @@ def discrete_level(
     data: np.ndarray,
     card: np.ndarray,
     g_square: bool,
+    gaps: bool,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -768,6 +824,7 @@ def discrete_level(
         data,
         card,
         g_square,
+        gaps,
         adj,
         nbr,
         deg,
@@ -789,6 +846,7 @@ def discrete_level_parallel(
     data: np.ndarray,
     card: np.ndarray,
     g_square: bool,
+    gaps: bool,
     adj: np.ndarray,
     nbr: np.ndarray,
     deg: np.ndarray,
@@ -807,6 +865,377 @@ def discrete_level_parallel(
             data,
             card,
             g_square,
+            gaps,
+            adj,
+            nbr,
+            deg,
+            xs,
+            ys,
+            depth,
+            alpha,
+            found,
+            first,
+            used,
+            n_tests,
+            t,
+            t + 1,
+        )
+
+
+# -------------------------------------------- likelihood ratio, for mixed data
+
+
+@njit(cache=True, nogil=True)
+def _block_rows(
+    M: np.ndarray, cond: np.ndarray, start: int, L: np.ndarray, own: np.ndarray, W: np.ndarray
+) -> None:
+    """Do what :func:`_fisher_rows` does, over columns, and for every column in `own`."""
+    for i in range(start, cond.shape[0]):
+        ci = cond[i]
+        for j in range(i):
+            if L[j, j] > 0.0:
+                s = M[ci, cond[j]]
+                for t in range(j):
+                    s -= L[i, t] * L[j, t]
+                L[i, j] = s / L[j, j]
+            else:
+                L[i, j] = 0.0
+        s = M[ci, ci]
+        for t in range(i):
+            s -= L[i, t] * L[i, t]
+        if s > PIVOT * M[ci, ci]:
+            L[i, i] = math.sqrt(s)
+            for c in range(own.shape[0]):
+                r = M[ci, own[c]]
+                for t in range(i):
+                    r -= L[i, t] * W[t, c]
+                W[i, c] = r / L[i, i]
+        else:
+            L[i, : i + 1] = 0.0
+            W[i, :] = 0.0
+
+
+@njit(cache=True, nogil=True)
+def _factor_block(S: np.ndarray, floor: np.ndarray) -> float:
+    """Factor `S` in place; return the log of its determinant, no pivot under its `floor`."""
+    total = 0.0
+    k = S.shape[0]
+    for i in range(k):
+        pivot = S[i, i]
+        total += math.log(max(pivot, floor[i]))
+        root = math.sqrt(pivot) if pivot > floor[i] else 0.0
+        for j in range(i + 1, k):
+            S[j, i] = S[j, i] / root if root > 0.0 else 0.0
+        for j in range(i + 1, k):
+            for t in range(i + 1, j + 1):
+                S[j, t] -= S[j, i] * S[t, i]
+    return total
+
+
+@njit(cache=True, nogil=True)
+def _one_sided(
+    S: np.ndarray, floor: np.ndarray, rows: float, xs: np.ndarray, ys: np.ndarray
+) -> tuple:
+    """Return ``(statistic, dof, p)`` for columns `xs` against `ys` of the residual matrix `S`."""
+    dx, dy = xs.shape[0], ys.shape[0]
+    scale = rows - 0.5 * (dx + dy + 1)
+    if dx == 0 or dy == 0 or scale <= 0.0:
+        return 0.0, 0, 1.0
+    both = np.concatenate((xs, ys))
+    logs = np.empty(3)
+    for t, cols in enumerate((both, xs, ys)):
+        part = np.empty((cols.shape[0], cols.shape[0]))
+        low = np.empty(cols.shape[0])
+        for a in range(cols.shape[0]):
+            low[a] = floor[cols[a]]
+            for b in range(cols.shape[0]):
+                part[a, b] = S[cols[a], cols[b]]
+        logs[t] = _factor_block(part, low)
+    statistic = max(0.0, scale * (logs[1] + logs[2] - logs[0]))
+    return statistic, dx * dy, chi2_sf(statistic, float(dx * dy))
+
+
+@njit(cache=True, nogil=True)
+def _block_ratio(
+    M: np.ndarray,
+    n_rows: int,
+    own: np.ndarray,
+    dx: int,
+    lead_x: int,
+    lead_y: int,
+    L: np.ndarray,
+    W: np.ndarray,
+) -> tuple:
+    """Return ``(statistic, dof, p)`` from the factor of the conditioning set."""
+    k = own.shape[0]
+    rows = float(n_rows - 1)
+    for i in range(L.shape[0]):
+        if L[i, i] > 0.0:
+            rows -= 1.0
+    S = np.empty((k, k))
+    floor = np.empty(k)
+    for a in range(k):
+        floor[a] = PIVOT * M[own[a], own[a]]
+        for b in range(a + 1):
+            s = M[own[a], own[b]]
+            for t in range(W.shape[0]):
+                s -= W[t, a] * W[t, b]
+            S[a, b] = s
+            S[b, a] = s
+    # What the conditioning set leaves something of.
+    xs = np.array([a for a in range(dx) if S[a, a] > floor[a]], np.int64)
+    ys = np.array([a for a in range(dx, k) if S[a, a] > floor[a]], np.int64)
+    if lead_x == dx and lead_y == k - dx:
+        return _one_sided(S, floor, rows, xs, ys)
+    plain_x = np.array([a for a in xs if a < lead_x], np.int64)
+    plain_y = np.array([a for a in ys if a < dx + lead_y], np.int64)
+    first = _one_sided(S, floor, rows, plain_x, ys)
+    second = _one_sided(S, floor, rows, xs, plain_y)
+    best = first if first[2] <= second[2] else second
+    return best[0], best[1], min(1.0, 2.0 * best[2])
+
+
+@njit(cache=True, nogil=True)
+def _block_columns(start: np.ndarray, nodes: np.ndarray, out: np.ndarray) -> int:
+    k = 0
+    for v in nodes:
+        for c in range(start[v], start[v + 1]):
+            out[k] = c
+            k += 1
+    return k
+
+
+@njit(cache=True, nogil=True)
+def _pair_columns(start: np.ndarray, tested: np.ndarray, x: int, y: int) -> np.ndarray:
+    return np.concatenate(
+        (np.arange(start[x], start[x] + tested[x]), np.arange(start[y], start[y] + tested[y]))
+    )
+
+
+@njit(cache=True, nogil=True)
+def mixed_statistic(
+    M: np.ndarray,
+    start: np.ndarray,
+    lead: np.ndarray,
+    tested: np.ndarray,
+    n_rows: int,
+    x: int,
+    y: int,
+    cond: np.ndarray,
+) -> tuple:
+    """Return ``(statistic, dof, p)`` of the likelihood-ratio test of ``x _||_ y | cond``.
+
+    Variable ``v`` has the columns ``start[v]`` to ``start[v + 1]`` of the
+    covariance matrix `M`, of which the first ``lead[v]`` are the variable itself
+    and the rest its powers. The first ``tested[v]`` stand for it when it is
+    tested, and all of them when it is in `cond`. The statistic is
+    ``-c log(|S| / (|S_xx| |S_yy|))``, with ``S`` the covariance that `cond`
+    leaves of the columns of both and ``c = n - r - 1 - (dx + dy + 1) / 2``
+    (Bartlett, 1938), ``r`` the columns of `cond` that count. It has
+    ``dx dy`` degrees of freedom; with none left the data cannot reject
+    independence, and the p-value is 1. One variable is taken without its powers
+    and the other with them, both ways round, and the p-value is twice the
+    smaller.
+    """
+    lo, hi = min(x, y), max(x, y)
+    own = _pair_columns(start, tested, lo, hi)
+    size = 0
+    for v in cond:
+        size += start[v + 1] - start[v]
+    cols = np.empty(size, np.int64)
+    _block_columns(start, cond, cols)
+    L = np.zeros((size, size))
+    W = np.zeros((size, own.shape[0]))
+    _block_rows(M, cols, 0, L, own, W)
+    return _block_ratio(M, n_rows, own, tested[lo], lead[lo], lead[hi], L, W)
+
+
+@njit(cache=True, nogil=True)
+def mixed_pair(
+    M: np.ndarray,
+    start_of: np.ndarray,
+    lead: np.ndarray,
+    tested: np.ndarray,
+    n_rows: int,
+    x: int,
+    y: int,
+    cand: np.ndarray,
+    depth: int,
+    alpha: float,
+    used: np.ndarray,
+    first: np.ndarray,
+    skip: np.ndarray,
+) -> tuple:
+    """Do what :func:`fisher_pair` does, with :func:`mixed_statistic`."""
+    m = cand.shape[0]
+    if depth > m:
+        return False, 0
+    lo, hi = min(x, y), max(x, y)
+    own = _pair_columns(start_of, tested, lo, hi)
+    dx = tested[lo]
+    widest = 0
+    for v in cand:
+        widest = max(widest, start_of[v + 1] - start_of[v])
+    idx = np.arange(depth)
+    cond = np.empty(depth, np.int64)
+    ends = np.zeros(depth + 1, np.int64)  # columns of the first i conditioning variables
+    cols = np.empty(depth * widest, np.int64)
+    L = np.zeros((depth * widest, depth * widest))
+    W = np.zeros((depth * widest, own.shape[0]))
+    found = False
+    n_tests = 0
+    start = 0
+    valid = 0  # conditioning variables whose rows of the factor are up to date
+    while True:
+        for i in range(start, depth):
+            cond[i] = cand[idx[i]]
+        valid = min(valid, start)
+        if not _skipped(cond, skip):
+            for i in range(valid, depth):
+                k = ends[i]
+                for c in range(start_of[cond[i]], start_of[cond[i] + 1]):
+                    cols[k] = c
+                    k += 1
+                ends[i + 1] = k
+            size = ends[depth]
+            _block_rows(M, cols[:size], ends[valid], L, own, W)
+            valid = depth
+            _, _, p = _block_ratio(
+                M, n_rows, own, dx, lead[lo], lead[hi], L[:size, :size], W[:size]
+            )
+            n_tests += 1
+            if p > alpha:
+                if not found:
+                    first[:depth] = cond
+                    found = True
+                for i in range(depth):
+                    used[idx[i]] = True
+        start = _next_subset(idx, m)
+        if start < 0:
+            return found, n_tests
+
+
+@helper
+def _mixed_pairs(
+    M: np.ndarray,
+    start_of: np.ndarray,
+    lead: np.ndarray,
+    tested: np.ndarray,
+    n_rows: np.ndarray,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+    start: int,
+    stop: int,
+) -> None:
+    """Run :func:`mixed_level` for the pairs from `start` to `stop`."""
+    nothing = np.zeros(0, np.bool_)
+    for t in range(start, stop):
+        x, y = xs[t], ys[t]
+        cand = _candidates(nbr, deg, x, y)
+        skip = adj[y] if x > y else nothing
+        f, k = mixed_pair(
+            M,
+            start_of,
+            lead,
+            tested,
+            n_rows[x, y],
+            x,
+            y,
+            cand,
+            depth,
+            alpha,
+            used[t],
+            first[t],
+            skip,
+        )
+        found[t] = f
+        n_tests[t] = k
+
+
+@njit(cache=True, nogil=True)
+def mixed_level(
+    M: np.ndarray,
+    start_of: np.ndarray,
+    lead: np.ndarray,
+    tested: np.ndarray,
+    n_rows: np.ndarray,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+) -> None:
+    """Run :func:`mixed_pair` for every pair ``(xs[t], ys[t])``, into row ``t`` of the outputs.
+
+    The candidates of a pair are the neighbours of ``xs[t]`` in `nbr` but
+    ``ys[t]``, and ``used[t]`` refers to their positions. `adj` is the
+    adjacency of the level, from which the upper end of a pair skips the
+    subsets the lower end tests.
+    """
+    _mixed_pairs(
+        M,
+        start_of,
+        lead,
+        tested,
+        n_rows,
+        adj,
+        nbr,
+        deg,
+        xs,
+        ys,
+        depth,
+        alpha,
+        found,
+        first,
+        used,
+        n_tests,
+        0,
+        xs.shape[0],
+    )
+
+
+@njit(cache=True, nogil=True, parallel=True)
+def mixed_level_parallel(
+    M: np.ndarray,
+    start_of: np.ndarray,
+    lead: np.ndarray,
+    tested: np.ndarray,
+    n_rows: np.ndarray,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+) -> None:
+    """Do as :func:`mixed_level`, over as many threads as numba is set to."""
+    for t in prange(xs.shape[0]):
+        _mixed_pairs(
+            M,
+            start_of,
+            lead,
+            tested,
+            n_rows,
             adj,
             nbr,
             deg,

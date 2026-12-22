@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from causalbase.data._incomplete import Incomplete
+from causalbase.data._moments import moments
 from causalbase.scores.gaussian import _GaussianScore
 
 if TYPE_CHECKING:
@@ -101,9 +103,15 @@ class BGeScore(_GaussianScore):
             raise ValueError(f"alpha_w must be finite and above n_vars + 1 = {n + 1}, got {dof}")
         rows = data.n_rows
         t = alpha_mu * (dof - n - 1) / (alpha_mu + 1)
-        values = np.asarray(data.values, dtype=np.float64)
-        centred = values - values.mean(axis=0) if rows else values
-        scale = t * np.eye(n) + centred.T @ centred
+        if isinstance(data, Incomplete):
+            found = moments(data)
+            rows = found.n_rows
+            squares = rows * found.covariance
+        else:
+            values = np.asarray(data.values, dtype=np.float64)
+            centred = values - values.mean(axis=0) if rows else values
+            squares = centred.T @ centred
+        scale = t * np.eye(n) + squares
         a_free = dof - n
         k = np.arange(n)
         a = np.array(
@@ -118,6 +126,7 @@ class BGeScore(_GaussianScore):
         )
         b = -(rows + a_free + k + 1) / 2
         super().__init__(data, scale, (a, b, -0.5), 1e-15, expected_parents, n_jobs)
+        self.n_rows = rows
         self.alpha_mu = float(alpha_mu)
         self.alpha_w = dof
         self.t = t

@@ -138,18 +138,68 @@ def _check_args(alpha: object, max_cond_size: object) -> None:
         )
 
 
+def _test_level(
+    test: CITest,
+    near: npt.NDArray[np.bool_],
+    pairs: npt.NDArray[np.bool_],
+    level: int,
+    alpha: float,
+    sepsets: dict[Pair, tuple[int, ...]],
+    separating: dict[Pair, frozenset[int]],
+    removed: npt.NDArray[np.bool_],
+) -> int:
+    """Test each ``(x, y)`` of `pairs` given the sets of `level` nodes of ``near[x]`` but `y`.
+
+    Those found independent are marked in `removed`, both ways, with their first
+    set and the nodes of all of them. Return the tests run.
+    """
+    deg = near.sum(axis=1).astype(np.int64)
+    # The candidates of each variable, in increasing order.
+    nbr = np.argsort(~near, axis=1, kind="stable")[:, : int(deg.max())].astype(np.int64)
+    xs, ys = np.nonzero(pairs)
+    xs, ys = xs.astype(np.int64), ys.astype(np.int64)
+    found, first, used, tests = test._separate_level(near, nbr, deg, xs, ys, level, alpha)
+    hit = np.flatnonzero(found)
+    lo = np.minimum(xs[hit], ys[hit]).tolist()
+    hi = np.maximum(xs[hit], ys[hit]).tolist()
+    if level == 0:
+        same = list(zip(lo, hi, strict=True))
+        sepsets.update(dict.fromkeys(same, ()))
+        separating.update(dict.fromkeys(same, frozenset()))
+    else:
+        nodes: dict[Pair, set[int]] = {}
+        # Pairs in order of their first variable, so the first set found is
+        # the one from the lower end.
+        for t, pair in zip(hit.tolist(), zip(lo, hi, strict=True), strict=True):
+            x, y = int(xs[t]), int(ys[t])
+            cand = nbr[x, : deg[x]]
+            cand = cand[cand != y]
+            sepsets.setdefault(pair, tuple(first[t].tolist()))
+            nodes.setdefault(pair, set()).update(cand[used[t, : len(cand)]].tolist())
+        separating.update((pair, frozenset(v)) for pair, v in nodes.items())
+    removed[xs[hit], ys[hit]] = True
+    removed[ys[hit], xs[hit]] = True
+    return int(tests.sum())
+
+
 def _skeleton(
-    test: CITest, alpha: float, max_cond_size: int | None, knowledge: Constraints | None
+    test: CITest,
+    alpha: float,
+    max_cond_size: int | None,
+    knowledge: Constraints | None,
+    within: npt.NDArray[np.bool_] | None = None,
 ) -> Skeleton:
     """Return the adjacency, first separating sets, separating nodes, tests run and last level.
 
     A pair apart is separated by the parents of one of the two, so with
     `knowledge` a set only takes neighbours that may be parents of the variable
-    whose they are.
+    whose they are. `within` gives them instead, at ``[x, v]``, and removes no pair.
     """
     n = test.n_vars
     adj = ~np.eye(n, dtype=bool)
     may = adj if knowledge is None else knowledge.may
+    if within is None:
+        within = may.T
     kept = np.zeros((n, n), dtype=bool)
     if knowledge is not None:
         kept = knowledge.must | knowledge.must.T
@@ -158,38 +208,14 @@ def _skeleton(
     n_tests = 0
     level = -1
     while max_cond_size is None or level < max_cond_size:
-        near = adj & may.T  # near[x, v]: v is a neighbour of x that may be its parent
-        deg = near.sum(axis=1).astype(np.int64)
-        tested = adj & ~kept & (deg[:, None] - near > level)
-        if not tested.any():
+        near = adj & within  # near[x, v]: v is a neighbour of x that may be its parent
+        pairs = adj & ~kept & (near.sum(axis=1)[:, None] - near > level)
+        if not pairs.any():
             break
         level += 1
-        # The neighbours of each variable at the start of the level, in increasing order.
-        nbr = np.argsort(~near, axis=1, kind="stable")[:, : int(deg.max())].astype(np.int64)
-        xs, ys = np.nonzero(tested)
-        xs, ys = xs.astype(np.int64), ys.astype(np.int64)
-        found, first, used, tests = test._separate_level(near, nbr, deg, xs, ys, level, alpha)
-        n_tests += int(tests.sum())
-        hit = np.flatnonzero(found)
-        lo = np.minimum(xs[hit], ys[hit]).tolist()
-        hi = np.maximum(xs[hit], ys[hit]).tolist()
-        if level == 0:
-            pairs = list(zip(lo, hi, strict=True))
-            sepsets.update(dict.fromkeys(pairs, ()))
-            separating.update(dict.fromkeys(pairs, frozenset()))
-        else:
-            nodes: dict[Pair, set[int]] = {}
-            # Pairs in order of their first variable, so the first set found is
-            # the one from the lower end.
-            for t, pair in zip(hit.tolist(), zip(lo, hi, strict=True), strict=True):
-                x, y = int(xs[t]), int(ys[t])
-                cand = nbr[x, : deg[x]]
-                cand = cand[cand != y]
-                sepsets.setdefault(pair, tuple(first[t].tolist()))
-                nodes.setdefault(pair, set()).update(cand[used[t, : len(cand)]].tolist())
-            separating.update((pair, frozenset(v)) for pair, v in nodes.items())
-        adj[xs[hit], ys[hit]] = False
-        adj[ys[hit], xs[hit]] = False
+        removed = np.zeros((n, n), dtype=bool)
+        n_tests += _test_level(test, near, pairs, level, alpha, sepsets, separating, removed)
+        adj = adj & ~removed
     if knowledge is not None:
         adj &= may | may.T
     return adj, sepsets, separating, n_tests, level

@@ -3,21 +3,52 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from causalbase._base import is_frame
 from causalbase.data.continuous import ContinuousDataset, as_continuous
 from causalbase.data.dataset import DiscreteDataset, as_discrete
+from causalbase.data.mixed import MixedDataset, as_mixed
 
-__all__ = ["read_categories", "read_numbers"]
+if TYPE_CHECKING:
+    import numpy.typing as npt
+
+__all__ = ["MISSING_HINT", "gaps_of", "read_categories", "read_mixed", "read_numbers"]
+
+MISSING_HINT = "pass missing='em' to learn from the values that are there"
+"""What to say to someone whose table has gaps."""
 
 MOST_LEVELS = 20
 """Distinct real numbers a column may hold and still pass for categories."""
 
 FEW_VALUES = 10
 """Distinct whole numbers up to which a column passes for codes."""
+
+
+def gaps_of(X: Any) -> npt.NDArray[np.bool_] | None:
+    """Return which values of a table are missing, or None if none is."""
+    if isinstance(X, (DiscreteDataset, ContinuousDataset, MixedDataset)):
+        return None
+    if is_frame(X):
+        gaps = X.isna().to_numpy()
+    else:
+        array = np.asarray(X)
+        if array.ndim != 2 or array.dtype.kind not in "fO":
+            return None
+        if array.dtype.kind == "f":
+            gaps = np.isnan(array)
+        else:
+            import pandas as pd
+
+            gaps = pd.isna(array)
+    return gaps if gaps.any() else None
+
+
+def read_mixed(X: Any) -> MixedDataset:
+    """Do :func:`as_mixed`."""
+    return as_mixed(X)
 
 
 def read_categories(X: Any) -> DiscreteDataset:
@@ -38,7 +69,7 @@ def read_categories(X: Any) -> DiscreteDataset:
         warnings.warn(
             f"{shown}{more} hold real numbers, and every distinct one is read as a category; "
             "for continuous data use criterion='gaussian_bic' or 'bge', or test='fisherz', "
-            "and otherwise discretize them first",
+            "for both kinds together 'mixed_bic' or 'mixed', and otherwise discretize them first",
             UserWarning,
             stacklevel=4,
         )

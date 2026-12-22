@@ -14,6 +14,7 @@ from causalbase.search.hill_climb import hill_climbing
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from causalbase.data._incomplete import Missing
     from causalbase.graph import DAG
     from causalbase.knowledge import Constraints, PairLike
     from causalbase.scores import FamilyScore, Prior, ScoreName
@@ -33,9 +34,10 @@ class GES(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -52,11 +54,21 @@ class GES(ScoreEstimator):
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
     max_parents : int or None, default=None
         Most parents an Insert may give a node. ``None`` is no limit.
     max_t_size : int or None, default=None
@@ -116,6 +128,8 @@ class GES(ScoreEstimator):
         prior: Prior = "bernoulli",
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
         max_parents: int | None = None,
         max_t_size: int | None = None,
         required: Sequence[PairLike] | None = None,
@@ -130,6 +144,8 @@ class GES(ScoreEstimator):
         self.prior = prior
         self.penalty_discount = penalty_discount
         self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
         self.max_parents = max_parents
         self.max_t_size = max_t_size
         self.required = required
@@ -175,9 +191,10 @@ class XGES(GES):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -194,11 +211,21 @@ class XGES(GES):
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
     max_parents, max_t_size, required, forbidden, one_edge_faithfulness
         As in :class:`GES`.
     extended : bool, default=True
@@ -251,6 +278,8 @@ class XGES(GES):
         prior: Prior = "bernoulli",
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
         max_parents: int | None = None,
         max_t_size: int | None = None,
         required: Sequence[PairLike] | None = None,
@@ -266,6 +295,8 @@ class XGES(GES):
         self.prior = prior
         self.penalty_discount = penalty_discount
         self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
         self.max_parents = max_parents
         self.max_t_size = max_t_size
         self.required = required
@@ -300,9 +331,10 @@ class HillClimbing(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -319,11 +351,21 @@ class HillClimbing(ScoreEstimator):
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
     tabu_length : int, default=0
         With a positive value, tabu search: the best move is applied even if it
         loses score, unless its DAG is among the last `tabu_length` visited.
@@ -384,6 +426,8 @@ class HillClimbing(ScoreEstimator):
         prior: Prior = "bernoulli",
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
         tabu_length: int = 0,
         max_tabu_moves: int = 0,
         n_restarts: int = 0,
@@ -399,6 +443,8 @@ class HillClimbing(ScoreEstimator):
         self.prior = prior
         self.penalty_discount = penalty_discount
         self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
         self.tabu_length = tabu_length
         self.max_tabu_moves = max_tabu_moves
         self.n_restarts = n_restarts

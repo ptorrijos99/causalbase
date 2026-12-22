@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from causalbase.graph import DAG, PDAG, dag_to_cpdag
+from causalbase.graph import DAG, PAG, PDAG, dag_to_cpdag, dag_to_pag
 from causalbase.graph._export import check_names
+from causalbase.graph._pag_kernels import ARROW, CIRCLE, TAIL
 from causalbase.knowledge import Constraints, Knowledge
 from causalbase.metrics import compare_edges
 from causalbase.plot._layout import NODE_HEIGHT, compute_layout
@@ -34,17 +35,18 @@ __all__ = ["plot_graph"]
 _MAX_SIZE = (14.0, 10.0)
 _HEAD_LENGTH = 0.095
 _HEAD_WIDTH = 0.08
+_CIRCLE = 0.032
 
 
-def _resolve(graph: Any) -> tuple[DAG | PDAG, Sequence[str] | None, Knowledge | None]:
+def _resolve(graph: Any) -> tuple[DAG | PDAG | PAG, Sequence[str] | None, Knowledge | None]:
     """Return the graph to draw, the names and the knowledge, from a graph or an estimator."""
-    if isinstance(graph, (DAG, PDAG)):
+    if isinstance(graph, (DAG, PDAG, PAG)):
         return graph, None, None
     from causalbase._base import Estimator
     from causalbase.exceptions import NotFittedError
 
     if isinstance(graph, Estimator):
-        results = (getattr(graph, name, None) for name in ("cpdag_", "dag_", "graph_"))
+        results = (getattr(graph, name, None) for name in ("pag_", "cpdag_", "dag_", "graph_"))
         found = next((result for result in results if result is not None), None)
         if found is None:
             raise NotFittedError(f"this {type(graph).__name__} is not fitted yet; call fit first")
@@ -52,7 +54,9 @@ def _resolve(graph: Any) -> tuple[DAG | PDAG, Sequence[str] | None, Knowledge | 
         merged = getattr(graph, "_knowledge", None)
         known = getattr(graph, "knowledge", None) if merged is None else merged()
         return found, None if names is None else [str(x) for x in names], known
-    raise TypeError(f"plot_graph draws a DAG, a PDAG or a fitted estimator, not {type(graph)!r}")
+    raise TypeError(
+        f"plot_graph draws a DAG, a PDAG, a PAG or a fitted estimator, not {type(graph)!r}"
+    )
 
 
 def _class_of(truth: DAG, known: Knowledge | None, names: Sequence[str] | None) -> PDAG:
@@ -97,9 +101,9 @@ def _direct(
 
 
 def plot_graph(
-    graph: DAG | PDAG | Any,
+    graph: DAG | PDAG | PAG | Any,
     *,
-    truth: DAG | PDAG | None = None,
+    truth: DAG | PDAG | PAG | None = None,
     names: Sequence[str] | None = None,
     pos: npt.ArrayLike | None = None,
     ax: Axes | None = None,
@@ -110,7 +114,7 @@ def plot_graph(
     Nodes are drawn as labelled boxes in layers, every arc pointing down
     (:func:`layered_layout`); an edge that skips layers goes between the nodes in
     its way. An undirected edge of an equivalence class has no
-    arrowhead. With `truth`, the edges are coloured by
+    arrowhead, and one of a PAG has its mark at each end. With `truth`, the edges are coloured by
     :func:`~causalbase.metrics.compare_edges`: correct, wrong direction
     (reversed, or directed in one graph and not in the other), extra, and,
     dashed, missing; the nodes are then placed as the true graph lays them out,
@@ -118,13 +122,16 @@ def plot_graph(
 
     Parameters
     ----------
-    graph : DAG, PDAG or fitted estimator
-        The graph to draw. An estimator gives its ``cpdag_`` (``dag_`` or,
-        for a ``Bootstrap``, ``graph_`` if it has none) and its variable names.
-    truth : DAG or PDAG, optional
+    graph : DAG, PDAG, PAG or fitted estimator
+        The graph to draw. An estimator gives its ``cpdag_`` (``pag_``, ``dag_``
+        or, for a ``Bootstrap``, ``graph_`` if it has none) and its variable
+        names.
+    truth : DAG, PDAG or PAG, optional
         The true graph. When `graph` is an equivalence class and `truth` a
         DAG, the class of `truth` is what it is compared with; for an
         estimator given knowledge, only the DAGs of the class that agree with it.
+        For a PAG with latent variables behind it, give
+        :func:`~causalbase.graph.dag_to_pag` of the true DAG.
     names : sequence of str, optional
         A label per node; by default the estimator's variable names, or the
         node indices.
@@ -147,7 +154,8 @@ def plot_graph(
     Raises
     ------
     TypeError
-        If `graph` is not a DAG, a PDAG or a fitted estimator.
+        If `graph` is not a DAG, a PDAG, a PAG or a fitted estimator, or only one
+        of `graph` and `truth` is a PAG.
     ValueError
         If the graph has no nodes, or `names`, `pos` or `truth` does not have
         one entry per node.
@@ -165,7 +173,7 @@ def plot_graph(
     plt = pyplot()
     from matplotlib.collections import PolyCollection
     from matplotlib.lines import Line2D
-    from matplotlib.patches import FancyBboxPatch, PathPatch
+    from matplotlib.patches import Circle, FancyBboxPatch, PathPatch
     from matplotlib.path import Path
     from matplotlib.patheffects import withStroke
 
@@ -181,6 +189,8 @@ def plot_graph(
             raise ValueError(f"truth has {truth.num_nodes} nodes, the graph {n}")
         if isinstance(drawn, PDAG) and isinstance(truth, DAG):
             truth = _class_of(truth, known, found_names)
+        elif isinstance(drawn, PAG) and isinstance(truth, DAG):
+            truth = dag_to_pag(truth)
 
     # Where the nodes go.
     if pos is None:
@@ -202,17 +212,15 @@ def plot_graph(
 
     # Edges: what to draw, and in which style.
     if truth is None:
-        edges = [(u, v, True, "plain") for u, v in drawn_edges(drawn, directed=True)]
-        edges += [(u, v, False, "plain") for u, v in drawn_edges(drawn, directed=False)]
+        edges = [(u, v, ends, "plain") for (u, v), ends in _ends(drawn).items()]
         counts: dict[str, int] = {}
     else:
         c = compare_edges(truth, drawn)
-        directed_learned = set(drawn_edges(drawn, directed=True))
-        directed_true = set(drawn_edges(truth, directed=True))
-        edges = [(u, v, (u, v) in directed_learned, "correct") for u, v in c.correct]
-        edges += [(u, v, (u, v) in directed_learned, "misoriented") for u, v in c.misoriented]
-        edges += [(u, v, (u, v) in directed_learned, "extra") for u, v in c.extra]
-        edges += [(u, v, (u, v) in directed_true, "missing") for u, v in c.missing]
+        learned, real = _ends(drawn), _ends(truth)
+        edges = [(u, v, learned[u, v], "correct") for u, v in c.correct]
+        edges += [(u, v, learned[u, v], "misoriented") for u, v in c.misoriented]
+        edges += [(u, v, learned[u, v], "extra") for u, v in c.extra]
+        edges += [(u, v, real[u, v], "missing") for u, v in c.missing]
         counts = {k: len(getattr(c, k)) for k in ("correct", "misoriented", "extra", "missing")}
 
     pairs = [(u, v) for u, v, _, _ in edges]
@@ -256,18 +264,34 @@ def plot_graph(
     heads: list[list[Any]] = []
     head_colors: list[str] = []
     for e in order:
-        _, _, directed, kind = edges[e]
+        _, _, ends, kind = edges[e]
         style = STATUS[kind]
         curve = curves[e].copy()
-        if directed:
-            tip = curve[-1].copy()
-            along = tip - curve[-2]
+        for mark, line in zip(ends, (curve[::-1], curve), strict=True):  # views of the curve
+            if mark == TAIL:
+                continue
+            tip = line[-1].copy()
+            along = tip - line[-2]
             along = along / max(float(np.hypot(*along)), 1e-9)
+            if mark == CIRCLE:
+                centre = tip - _CIRCLE * along
+                ax.add_patch(
+                    Circle(
+                        (float(centre[0]), float(centre[1])),
+                        _CIRCLE,
+                        facecolor=surface,
+                        edgecolor=style["color"],
+                        linewidth=style["width"] * scale,
+                        zorder=2.5,
+                    )
+                )
+                line[-2:] -= 2 * _CIRCLE * along
+                continue
             across = _HEAD_WIDTH / 2 * np.array([-along[1], along[0]])
             base = tip - _HEAD_LENGTH * along
             heads.append([tip, base + across, base - across])
             head_colors.append(style["color"])
-            curve[-2:] -= 0.9 * _HEAD_LENGTH * along  # the line ends inside the head
+            line[-2:] -= 0.9 * _HEAD_LENGTH * along  # the line ends inside the head
         gap = withStroke(
             linewidth=(style["width"] + 2.0) * scale, foreground=surface, capstyle="butt"
         )
@@ -326,7 +350,7 @@ def plot_graph(
     if truth is not None:
         names_of = {
             "correct": "Correct",
-            "misoriented": "Wrong direction",
+            "misoriented": "Wrong marks" if isinstance(drawn, PAG) else "Wrong direction",
             "extra": "Extra",
             "missing": "Missing",
         }
@@ -372,8 +396,11 @@ def _size(ax: Axes) -> tuple[float, float]:
     return float(width), float(height)
 
 
-def drawn_edges(graph: DAG | PDAG, *, directed: bool) -> list[tuple[int, int]]:
-    """Return the directed (or undirected) edges of `graph`."""
-    if isinstance(graph, DAG):
-        return graph.edges() if directed else []
-    return graph.directed_edges() if directed else graph.undirected_edges()
+def _ends(graph: DAG | PDAG | PAG) -> dict[tuple[int, int], tuple[int, int]]:
+    """Return the marks at both ends of each edge ``(u, v)``; an undirected one has two tails."""
+    if isinstance(graph, PAG):
+        M = graph.marks
+        return {(u, v): (int(M[v, u]), int(M[u, v])) for u, _, v in graph.edges()}
+    directed = graph.edges() if isinstance(graph, DAG) else graph.directed_edges()
+    undirected = [] if isinstance(graph, DAG) else graph.undirected_edges()
+    return dict.fromkeys(directed, (TAIL, ARROW)) | dict.fromkeys(undirected, (TAIL, TAIL))

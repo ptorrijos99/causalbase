@@ -11,7 +11,10 @@ import numpy as np
 
 from causalbase._parallel import n_threads, numba_threads
 from causalbase.constraint import _kernels as kernels
-from causalbase.data import ContinuousDataset, as_continuous, as_discrete
+from causalbase.data import ContinuousDataset, MixedDataset, as_continuous, as_discrete, as_mixed
+from causalbase.data._blocks import check_degree
+from causalbase.data._incomplete import Incomplete
+from causalbase.data._moments import moments
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -30,15 +33,20 @@ __all__ = [
     "DSeparation",
     "FisherZ",
     "GSquare",
+    "MixedTest",
     "TestName",
     "make_ci_test",
 ]
 
-TestName = Literal["fisherz", "chisq", "gsq"]
+TestName = Literal["fisherz", "chisq", "gsq", "mixed"]
 """The tests :func:`make_ci_test` builds by name."""
 
-CI_TESTS: tuple[TestName, ...] = ("fisherz", "chisq", "gsq")
-"""The names :func:`make_ci_test` accepts: Fisher's z (continuous), chi-square and G (discrete)."""
+CI_TESTS: tuple[TestName, ...] = ("fisherz", "chisq", "gsq", "mixed")
+"""The names :func:`make_ci_test` accepts.
+
+Fisher's z is for continuous data, chi-square and G for discrete data, and the
+likelihood ratio for data with both.
+"""
 
 
 @dataclass(frozen=True)
@@ -49,7 +57,8 @@ class CITestResult:
     ----------
     statistic : float
         The test statistic: Fisher's z for :class:`FisherZ`, Pearson's
-        chi-square or the G statistic for the discrete tests.
+        chi-square or the G statistic for the discrete tests, and the
+        likelihood ratio for :class:`MixedTest`.
     pvalue : float
         The p-value under the null hypothesis of conditional independence.
     dof : int or None
@@ -87,7 +96,7 @@ def _level_outputs(n_pairs: int, depth: int, width: int) -> Level:
     )
 
 
-def _run_level(name: Literal["fisher", "discrete"], threads: int, *args: Any) -> None:
+def _run_level(name: Literal["fisher", "discrete", "mixed"], threads: int, *args: Any) -> None:
     """Run a level kernel on `threads` threads, handing out pairs a few at a time."""
     if threads == 1:
         getattr(kernels, f"{name}_level")(*args)
@@ -99,6 +108,15 @@ def _run_level(name: Literal["fisher", "discrete"], threads: int, *args: Any) ->
             kernel(*args)
         finally:
             numba.set_parallel_chunksize(previous)
+
+
+def _correlation(cov: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Return the correlation matrix, that of a constant with anything else being zero."""
+    scale = np.sqrt(np.diag(cov))
+    scale[scale == 0.0] = np.inf
+    corr: npt.NDArray[np.float64] = cov / np.outer(scale, scale)
+    np.fill_diagonal(corr, 1.0)
+    return np.ascontiguousarray(corr)
 
 
 class CITest:
@@ -140,6 +158,9 @@ class CITest:
 
     n_vars: int
     names: tuple[str, ...]
+    n_rows: int
+    #: How many rows each pair of variables has, for the tests from moments.
+    _counts: npt.NDArray[np.int64]
 
     def test(self, x: int, y: int, cond: Iterable[int] = ()) -> CITestResult:
         """Test whether `x` and `y` are independent given the variables in `cond`."""
@@ -240,16 +261,24 @@ class FisherZ(CITest):
     (True, True)
     """
 
+    correlation: npt.NDArray[np.float64]
+
     def __init__(
         self, data: ContinuousDataset | pd.DataFrame | npt.ArrayLike, n_jobs: int = 1
     ) -> None:
         self.n_jobs = n_jobs
         self._threads = n_threads(n_jobs)
+        if isinstance(data, Incomplete):
+            self.n_rows, self.n_vars, self.names = data.n_rows, data.n_vars, data.names
+            self._counts = data.pair_counts()
+            self.correlation = _correlation(moments(data).covariance)
+            return
         dataset = as_continuous(data)
         values = np.asarray(dataset.values, dtype=float)
         self.n_rows = dataset.n_rows
         self.n_vars = dataset.n_vars
         self.names = tuple(dataset.names)
+        self._counts = np.full((self.n_vars, self.n_vars), self.n_rows, dtype=np.int64)
         centred = values - values.mean(axis=0) if self.n_rows else values
         scale = np.sqrt((centred**2).sum(axis=0))
         live = scale > 0
@@ -263,7 +292,9 @@ class FisherZ(CITest):
     def test(self, x: int, y: int, cond: Iterable[int] = ()) -> CITestResult:
         """Test whether `x` and `y` have zero partial correlation given `cond`."""
         c = self._check(x, y, cond)
-        z, p = kernels.fisher_statistic(self.correlation, self.n_rows, int(x), int(y), c)
+        z, p = kernels.fisher_statistic(
+            self.correlation, int(self._counts[x, y]), int(x), int(y), c
+        )
         return CITestResult(float(z), float(p))
 
     def _separate_level(
@@ -282,7 +313,7 @@ class FisherZ(CITest):
             "fisher",
             self._threads,
             self.correlation,
-            self.n_rows,
+            self._counts,
             adj,
             nbr,
             deg,
@@ -327,20 +358,25 @@ class ChiSquare(CITest):
     def __init__(self, data: DiscreteLike, n_jobs: int = 1) -> None:
         self.n_jobs = n_jobs
         self._threads = n_threads(n_jobs)
-        dataset = as_discrete(data)
+        self._gaps = isinstance(data, Incomplete)
+        if isinstance(data, Incomplete):
+            dataset: Any = data.filled
+            values = np.where(data.missing, -1, dataset.values)
+        else:
+            dataset = as_discrete(data)
+            values = dataset.values
         self.n_rows = dataset.n_rows
         self.n_vars = dataset.n_vars
         self.names = tuple(dataset.names)
         # Column-major, since the kernels read one column at a time.
-        self.codes = np.asfortranarray(dataset.values, dtype=np.int32)
+        self.codes = np.asfortranarray(values, dtype=np.int32)
         self.cardinalities = np.asarray(dataset.cardinalities, dtype=np.int64)
 
     def test(self, x: int, y: int, cond: Iterable[int] = ()) -> CITestResult:
         """Test whether `x` and `y` are independent given `cond`."""
         c = self._check(x, y, cond)
-        stat, dof, p = kernels.discrete_statistic(
-            self.codes, self.cardinalities, int(x), int(y), c, self.g_square
-        )
+        kernel = kernels.statistic_with_gaps if self._gaps else kernels.discrete_statistic
+        stat, dof, p = kernel(self.codes, self.cardinalities, int(x), int(y), c, self.g_square)
         return CITestResult(float(stat), float(p), int(dof))
 
     def _separate_level(
@@ -361,6 +397,7 @@ class ChiSquare(CITest):
             self.codes,
             self.cardinalities,
             self.g_square,
+            self._gaps,
             adj,
             nbr,
             deg,
@@ -402,10 +439,135 @@ class GSquare(ChiSquare):
     g_square = True
 
 
+class MixedTest(CITest):
+    """The likelihood-ratio test of conditional independence, for amounts and categories together.
+
+    Each variable becomes a block of columns, and the columns of all of them one
+    Gaussian, as in :class:`~causalbase.scores.MixedBICScore`: indicators of the
+    levels of a category, and the powers of an amount up to `degree`. With
+    ``S`` the covariance that `cond` leaves of the columns of `x` and `y`, the
+    statistic is ``-c log(|S| / (|S_xx| |S_yy|))``, ``c`` the rows less
+    Bartlett's correction, against a chi-square with one degree of freedom per
+    pair of columns. It is computed for `x` itself against the powers of `y`,
+    and for the powers of `x` against `y` itself; the result is the one with the
+    smaller p-value, doubled. The amounts in `cond` have their powers up to
+    ``2 * degree + 1``, because what a curve leaves of their effect would pass
+    for a dependence between `x` and `y`; with missing values, up to `degree`.
+
+    Parameters
+    ----------
+    data : MixedDataset, pandas.DataFrame or array-like
+        Of shape (n_rows, n_vars); columns of numbers are amounts, and the
+        others categories. See :func:`~causalbase.data.as_mixed`.
+    n_jobs : int, default=1
+        Threads of the skeleton search's compiled loop; -1 is every thread
+        numba has. The results do not depend on it.
+    degree : int, default=3
+        Highest power of the amounts. 1 tests linear relations only, and takes
+        those with `cond` to be linear too.
+
+    Notes
+    -----
+    With two amounts and ``degree=1`` it is, but for the reference
+    distribution, :class:`FisherZ`. When `x` or `y` is determined by `cond` the
+    p-value is 1.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from causalbase.constraint import MixedTest
+    >>> rng = np.random.default_rng(0)
+    >>> x = rng.normal(size=1000)
+    >>> data = pd.DataFrame({"x": x, "square": x**2 + rng.normal(size=1000)})
+    >>> data["sign"] = np.where(x + rng.normal(size=1000) > 0, "positive", "negative")
+    >>> test = MixedTest(data)
+    >>> test.pvalue(0, 1) < 0.01, test.pvalue(0, 2) < 0.01, test.pvalue(1, 2, [0]) > 0.01
+    (True, True, True)
+    """
+
+    def __init__(
+        self,
+        data: MixedDataset | pd.DataFrame | npt.ArrayLike,
+        n_jobs: int = 1,
+        degree: int = 3,
+    ) -> None:
+        check_degree(degree)
+        self.n_jobs = n_jobs
+        self.degree = degree
+        self._threads = n_threads(n_jobs)
+        dataset = data if isinstance(data, Incomplete) else as_mixed(data)
+        self.n_rows = dataset.n_rows
+        self.n_vars = dataset.n_vars
+        self.names = tuple(dataset.names)
+        if isinstance(dataset, Incomplete):
+            self._counts = dataset.pair_counts()
+            amounts = ~dataset.filled.discrete
+        else:
+            self._counts = np.full((self.n_vars, self.n_vars), self.n_rows, dtype=np.int64)
+            amounts = ~dataset.discrete
+        # Gaps leave the moments of the higher powers too uncertain.
+        plain = degree == 1 or isinstance(dataset, Incomplete)
+        found = moments(dataset, degree if plain else 2 * degree + 1)
+        assert found.blocks is not None
+        self._start = found.blocks.start
+        size = np.diff(self._start)
+        self._lead = np.where(amounts, np.minimum(size, 1), size).astype(np.int64)
+        self._tested = np.where(amounts, np.minimum(size, degree), size).astype(np.int64)
+        self._matrix = np.ascontiguousarray(found.covariance)
+
+    def test(self, x: int, y: int, cond: Iterable[int] = ()) -> CITestResult:
+        """Test whether `x` and `y` are independent given `cond`."""
+        c = self._check(x, y, cond)
+        stat, dof, p = kernels.mixed_statistic(
+            self._matrix,
+            self._start,
+            self._lead,
+            self._tested,
+            int(self._counts[x, y]),
+            int(x),
+            int(y),
+            c,
+        )
+        return CITestResult(float(stat), float(p), int(dof))
+
+    def _separate_level(
+        self,
+        adj: npt.NDArray[np.bool_],
+        nbr: npt.NDArray[np.int64],
+        deg: npt.NDArray[np.int64],
+        xs: npt.NDArray[np.int64],
+        ys: npt.NDArray[np.int64],
+        depth: int,
+        alpha: float,
+    ) -> Level:
+        width = int(deg.max(initial=0))
+        out = _level_outputs(len(xs), depth, width)
+        _run_level(
+            "mixed",
+            self._threads,
+            self._matrix,
+            self._start,
+            self._lead,
+            self._tested,
+            self._counts,
+            adj,
+            nbr,
+            deg,
+            xs,
+            ys,
+            depth,
+            float(alpha),
+            *out,
+        )
+        return out
+
+
 class DSeparation(CITest):
     """The oracle test of a known DAG: p-value 1 if d-separated, else 0.
 
-    With it, :func:`~causalbase.constraint.pc` returns the CPDAG of the DAG,
+    With it, :func:`~causalbase.constraint.pc` returns the CPDAG of the DAG, and
+    :func:`~causalbase.constraint.fci` the PAG when some variables are latent,
     which checks a constraint-based search apart from the noise of a sample.
 
     Parameters
@@ -414,6 +576,14 @@ class DSeparation(CITest):
         The graph whose d-separations are reported.
     names : sequence of str, optional
         Names of its nodes; ``x0, x1, ...`` by default.
+    latent : iterable of int, default=()
+        Nodes that are not observed. The variables of the test are the others,
+        numbered in the same order.
+
+    Raises
+    ------
+    ValueError
+        If a latent node is not in `dag`.
 
     Examples
     --------
@@ -424,12 +594,17 @@ class DSeparation(CITest):
     (0.0, 1.0)
     """
 
-    def __init__(self, dag: DAG, names: Iterable[str] | None = None) -> None:
+    def __init__(
+        self, dag: DAG, names: Iterable[str] | None = None, latent: Iterable[int] = ()
+    ) -> None:
         self.dag = dag
-        self.n_vars = dag.num_nodes
-        self.names = (
-            tuple(names) if names is not None else tuple(f"x{i}" for i in range(self.n_vars))
-        )
+        hidden = {int(v) for v in latent}
+        if not hidden <= set(range(dag.num_nodes)):
+            raise ValueError(f"latent has nodes that are not in a graph of {dag.num_nodes}")
+        self._nodes = [v for v in range(dag.num_nodes) if v not in hidden]
+        self.n_vars = len(self._nodes)
+        every = list(names) if names is not None else [f"x{i}" for i in range(dag.num_nodes)]
+        self.names = tuple(every[v] for v in self._nodes)
 
     def d_separated(self, x: int, y: int, cond: Iterable[int] = ()) -> bool:
         """Return whether `x` and `y` are d-separated by `cond` in the DAG.
@@ -438,8 +613,9 @@ class DSeparation(CITest):
         al., 1990): d-separated exactly when removing `cond` from it
         disconnects `x` from `y`.
         """
-        c = set(self._check(x, y, cond).tolist())
-        keep = {int(x), int(y), *c}
+        given = self._check(x, y, cond).tolist()
+        x, y, c = self._nodes[int(x)], self._nodes[int(y)], {self._nodes[v] for v in given}
+        keep = {x, y, *c}
         stack = list(keep)
         while stack:
             for parent in self.dag.parents(stack.pop()):
@@ -455,8 +631,8 @@ class DSeparation(CITest):
             for p, q in itertools.combinations(parents, 2):
                 neighbours[p].add(q)
                 neighbours[q].add(p)
-        seen = {int(x)}
-        stack = [int(x)]
+        seen = {x}
+        stack = [x]
         while stack:
             for w in neighbours[stack.pop()]:
                 if w == y:
@@ -473,19 +649,24 @@ class DSeparation(CITest):
 
 
 def make_ci_test(
-    name: TestName, data: DiscreteLike | ContinuousDataset | npt.ArrayLike, n_jobs: int = 1
+    name: TestName,
+    data: DiscreteLike | ContinuousDataset | MixedDataset | Incomplete | npt.ArrayLike,
+    n_jobs: int = 1,
+    degree: int = 3,
 ) -> CITest:
     """Build the test `name` on `data`.
 
     Parameters
     ----------
-    name : {"fisherz", "chisq", "gsq"}
+    name : {"fisherz", "chisq", "gsq", "mixed"}
         :class:`FisherZ` (continuous data), :class:`ChiSquare` or
-        :class:`GSquare` (discrete data).
-    data : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
+        :class:`GSquare` (discrete data), or :class:`MixedTest` (both).
+    data : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
         Of shape (n_rows, n_vars).
     n_jobs : int, default=1
         Threads of the skeleton search; -1 is every thread numba has.
+    degree : int, default=3
+        Highest power of the amounts, for ``"mixed"``.
 
     Returns
     -------
@@ -503,4 +684,6 @@ def make_ci_test(
         return ChiSquare(data, n_jobs)  # type: ignore[arg-type]
     if name == "gsq":
         return GSquare(data, n_jobs)  # type: ignore[arg-type]
+    if name == "mixed":
+        return MixedTest(data, n_jobs, degree)  # type: ignore[arg-type]
     raise ValueError(f"test must be one of {CI_TESTS}, got {name!r}")

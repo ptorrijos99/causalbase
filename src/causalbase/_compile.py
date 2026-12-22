@@ -87,7 +87,33 @@ def _exact(discrete: bool) -> None:
 
 def _tests(discrete: bool) -> None:
     for n_jobs in (1, 2):
-        cb.PC(test="chisq" if discrete else "fisherz", n_jobs=n_jobs).fit(_data(discrete))
+        for model in (cb.PC, cb.FCI):
+            model(test="chisq" if discrete else "fisherz", n_jobs=n_jobs).fit(_data(discrete))
+
+
+def _mixed(discrete: bool) -> None:
+    if discrete:
+        return
+    from causalbase.data import as_mixed
+    from causalbase.scores import make_score
+
+    data = as_mixed(_data(discrete))
+    for n_jobs in (1, 2):
+        cb.PC(test="mixed", n_jobs=n_jobs).fit(data)
+    score = make_score("mixed_bic", data)
+    score.local_scores_add(0, [1], [2, 3])
+    score.local_score(0, [1, 2])
+
+
+def _gaps(discrete: bool) -> None:
+    import pandas as pd
+
+    data = _data(discrete)
+    table = pd.DataFrame(np.array(data.values, dtype=float), columns=list(data.names))
+    table.iloc[::7, 1] = np.nan
+    for n_jobs in (1, 2):
+        cb.PC(test="chisq" if discrete else "fisherz", missing="em", n_jobs=n_jobs).fit(table)
+    cb.GES(criterion="bdeu" if discrete else "gaussian_bic", missing="em").fit(table)
 
 
 def _threads(discrete: bool) -> None:
@@ -96,7 +122,7 @@ def _threads(discrete: bool) -> None:
 
 
 def _rest(discrete: bool) -> None:
-    from causalbase.graph import DAG
+    from causalbase.graph import DAG, dag_to_pag
     from causalbase.metrics import fsim, shd, sid
 
     if not discrete:
@@ -106,6 +132,7 @@ def _rest(discrete: bool) -> None:
         first = DAG.from_edges(n, [(0, 2), (1, 2), (2, 3), (3, 4)])
         second = DAG.from_edges(n, [(2, 0), (1, 4), (2, 3), (4, 5)])
         shd(first, second)
+        dag_to_pag(first, [0])
         sid(first, second)
         fsim(first, second, exact=False)
 
@@ -119,6 +146,8 @@ _GROUPS: tuple[tuple[str, Callable[[bool], None]], ...] = (
     ("searches", _searches),
     ("orders", _orders),
     ("exact", _exact),
+    ("mixed", _mixed),
+    ("gaps", _gaps),
     ("rest", _rest),
 )
 _TASKS = {

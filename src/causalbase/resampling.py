@@ -16,7 +16,8 @@ import numpy as np
 from causalbase._base import Estimator, is_frame, named_adjacency
 from causalbase._parallel import n_threads
 from causalbase._validation import check_count, check_n_jobs, check_positive, resolve_seed
-from causalbase.data import ContinuousDataset, DiscreteDataset
+from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
+from causalbase.data._incomplete import Incomplete
 from causalbase.graph import PDAG
 
 if TYPE_CHECKING:
@@ -140,12 +141,14 @@ class Bootstrap(Estimator):
         _check_threshold(self.threshold)
         check_n_jobs(self.n_jobs)
 
-    def fit(self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike, y: None = None) -> Self:
+    def fit(
+        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+    ) -> Self:
         """Learn a graph from each resample of `X`, and count its edges.
 
         Parameters
         ----------
-        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
             What `estimator` takes, of shape (n_rows, n_vars).
         y : None
             Ignored.
@@ -158,12 +161,19 @@ class Bootstrap(Estimator):
         ------
         ValueError
             If `X` has no rows, or a hyperparameter is out of range.
+        TypeError
+            If the estimator learns a PAG.
         """
         self._check()
+        if "pag_" in getattr(type(self.estimator), "__annotations__", {}):
+            name = type(self.estimator).__name__
+            raise TypeError(f"Bootstrap counts arcs, and {name} learns a PAG, which has none")
         encode = getattr(self.estimator, "_encode", None)
         # Encoded once: a level that a resample lacks is still a level.
         data = X if encode is None else encode(X)
-        if not isinstance(data, (DiscreteDataset, ContinuousDataset)) and not is_frame(data):
+        if not isinstance(
+            data, (DiscreteDataset, ContinuousDataset, MixedDataset, Incomplete)
+        ) and not is_frame(data):
             data = np.asarray(data)
         kept: Any = data
         n_rows = int(kept.n_rows if hasattr(kept, "n_rows") else len(kept))
@@ -256,6 +266,6 @@ def _check_threshold(threshold: object) -> None:
 
 def _take(data: Any, rows: npt.NDArray[np.int64]) -> Any:
     """Return some rows of a dataset, a DataFrame or an array."""
-    if isinstance(data, (DiscreteDataset, ContinuousDataset)):
+    if isinstance(data, (DiscreteDataset, ContinuousDataset, MixedDataset, Incomplete)):
         return data.subset(rows)
     return data.iloc[rows].reset_index(drop=True) if is_frame(data) else data[rows]

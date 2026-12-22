@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-__all__ = ["check_names", "to_dot", "to_networkx"]
+__all__ = ["check_names", "quoted", "to_dot", "to_networkx"]
 
 
 def check_names(names: Sequence[str] | None, n: int) -> list[Any]:
@@ -20,7 +20,8 @@ def check_names(names: Sequence[str] | None, n: int) -> list[Any]:
     return names
 
 
-def _quote(label: object) -> str:
+def quoted(label: object) -> str:
+    """Return `label` as a string of DOT."""
     text = str(label).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
 
@@ -34,9 +35,9 @@ def to_dot(
     """Return a graph in Graphviz's DOT language, undirected edges drawn without arrowheads."""
     labels = check_names(names, n)
     lines = ["digraph {"]
-    lines += [f"    {_quote(label)};" for label in labels]
-    lines += [f"    {_quote(labels[u])} -> {_quote(labels[v])};" for u, v in directed]
-    lines += [f"    {_quote(labels[u])} -> {_quote(labels[v])} [dir=none];" for u, v in undirected]
+    lines += [f"    {quoted(label)};" for label in labels]
+    lines += [f"    {quoted(labels[u])} -> {quoted(labels[v])};" for u, v in directed]
+    lines += [f"    {quoted(labels[u])} -> {quoted(labels[v])} [dir=none];" for u, v in undirected]
     lines.append("}")
     return "\n".join(lines) + "\n"
 

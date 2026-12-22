@@ -10,6 +10,7 @@ from causalbase.order.flop import flop
 from causalbase.order.polished import Polish, order_search
 
 if TYPE_CHECKING:
+    from causalbase.data._incomplete import Missing
     from causalbase.graph import DAG
     from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore, Prior, ScoreName
@@ -49,9 +50,10 @@ class OrderSearch(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -68,11 +70,21 @@ class OrderSearch(ScoreEstimator):
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
     n_restarts : int, default=2
         Extra greedy climbs per node, each without the first parent the
         previous climb chose (see :class:`~causalbase.order.OrderScorer`).
@@ -144,6 +156,8 @@ class OrderSearch(ScoreEstimator):
         prior: Prior = "bernoulli",
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
         n_restarts: int = 2,
         polish: Polish = "xges",
         n_pair_candidates: int = 0,
@@ -161,6 +175,8 @@ class OrderSearch(ScoreEstimator):
         self.prior = prior
         self.penalty_discount = penalty_discount
         self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
         self.n_restarts = n_restarts
         self.polish = polish
         self.n_pair_candidates = n_pair_candidates
@@ -210,9 +226,10 @@ class FLOP(ScoreEstimator):
 
     Parameters
     ----------
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -229,11 +246,21 @@ class FLOP(ScoreEstimator):
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
     init : {"ges", "xges"}, default="ges"
         Algorithm whose network gives the first order, without `initial_graph`.
     max_iter : int or None, default=None
@@ -298,6 +325,8 @@ class FLOP(ScoreEstimator):
         prior: Prior = "bernoulli",
         penalty_discount: float = 1.0,
         alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
         init: Init = "ges",
         max_iter: int | None = None,
         time_limit: float | None = 60.0,
@@ -313,6 +342,8 @@ class FLOP(ScoreEstimator):
         self.prior = prior
         self.penalty_discount = penalty_discount
         self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
         self.init = init
         self.max_iter = max_iter
         self.time_limit = time_limit

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from _mixed_data import random_mixed
 from _problems import best_dag_score, random_discrete, random_gaussian
 from causalbase import FLOP, GES, ExactSearch, HillClimbing, OrderSearch
 from causalbase.data import ContinuousDataset
@@ -23,6 +24,7 @@ from causalbase.scores import (
     BICScore,
     FamilyScore,
     GaussianBICScore,
+    MixedBICScore,
     make_score,
 )
 from causalbase.search import ges, hill_climbing
@@ -31,6 +33,7 @@ SCORES: dict[str, Callable[[int, int, int], FamilyScore]] = {
     "bic": lambda p, n, seed: BICScore(random_discrete(p, n, seed)),
     "gaussian_bic": lambda p, n, seed: GaussianBICScore(random_gaussian(p, n, seed)),
     "bge": lambda p, n, seed: BGeScore(random_gaussian(p, n, seed)),
+    "mixed_bic": lambda p, n, seed: MixedBICScore(random_mixed(p, n, seed)),
 }
 """The scores other than BDeu, each over a random problem of ``p`` variables and ``n`` rows."""
 

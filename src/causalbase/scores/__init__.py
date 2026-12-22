@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from causalbase.scores._family import FamilyScore
 from causalbase.scores.base import Score
@@ -10,9 +10,10 @@ from causalbase.scores.bdeu import PRIORS, BDeuScore, BICScore, Prior
 from causalbase.scores.bge import BGeScore
 from causalbase.scores.gaussian import GaussianBICScore
 from causalbase.scores.likelihood import log_likelihood
+from causalbase.scores.mixed import MixedBICScore
 
 if TYPE_CHECKING:
-    from causalbase.data import ContinuousDataset, DiscreteDataset
+    from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
 
 __all__ = [
     "PRIORS",
@@ -23,6 +24,7 @@ __all__ = [
     "BICScore",
     "FamilyScore",
     "GaussianBICScore",
+    "MixedBICScore",
     "Prior",
     "Score",
     "ScoreName",
@@ -30,10 +32,10 @@ __all__ = [
     "make_score",
 ]
 
-ScoreName = Literal["bdeu", "bds", "bic", "gaussian_bic", "bge"]
-"""The scores the estimators take by name: three discrete, two continuous."""
+ScoreName = Literal["bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"]
+"""The scores the estimators take by name: three discrete, two continuous, one for both."""
 
-SCORE_NAMES: tuple[ScoreName, ...] = ("bdeu", "bds", "bic", "gaussian_bic", "bge")
+SCORE_NAMES: tuple[ScoreName, ...] = ("bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic")
 
 CONTINUOUS_SCORES: tuple[ScoreName, ...] = ("gaussian_bic", "bge")
 """The scores among :data:`SCORE_NAMES` that take a ``ContinuousDataset``."""
@@ -41,7 +43,7 @@ CONTINUOUS_SCORES: tuple[ScoreName, ...] = ("gaussian_bic", "bge")
 
 def make_score(
     name: ScoreName,
-    data: DiscreteDataset | ContinuousDataset,
+    data: DiscreteDataset | ContinuousDataset | MixedDataset,
     *,
     ess: float = 1.0,
     expected_parents: float | None = 1.0,
@@ -49,6 +51,7 @@ def make_score(
     penalty_discount: float = 1.0,
     alpha_w: float | None = None,
     n_jobs: int = 1,
+    degree: int = 3,
 ) -> FamilyScore:
     """Return the score called `name` over `data`.
 
@@ -57,11 +60,12 @@ def make_score(
 
     Parameters
     ----------
-    name : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}
+    name : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}
         :class:`BDeuScore` (``"bds"`` is ``BDeuScore(sparse=True)``) and
         :class:`BICScore` take a ``DiscreteDataset``,
-        :class:`GaussianBICScore` and :class:`BGeScore` a ``ContinuousDataset``.
-    data : DiscreteDataset or ContinuousDataset
+        :class:`GaussianBICScore` and :class:`BGeScore` a ``ContinuousDataset``,
+        and :class:`MixedBICScore` a ``MixedDataset``.
+    data : DiscreteDataset, ContinuousDataset or MixedDataset
         The data to score against.
     ess : float, default=1.0
         Equivalent sample size: of the BDeu prior, and of BGe's prior on the
@@ -72,21 +76,25 @@ def make_score(
         Which structure prior; ``"tetrad"`` (Tetrad 7.6.5's) for BDeu and BDs only,
         see :class:`BDeuScore`.
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC scores.
+        Multiplier of the penalty of the three BIC scores.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior; see :class:`BGeScore`.
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
+    degree : int, default=3
+        Highest power of the amounts, for ``"mixed_bic"``; see
+        :class:`MixedBICScore`.
 
     Raises
     ------
     ValueError
-        If `name` is not one of the five, `prior` is unknown or not one of
+        If `name` is not one of the six, `prior` is unknown or not one of
         the score's, or a parameter is out of the score's range.
     TypeError
         If `data` is not the kind of dataset the score takes.
     """
-    from causalbase.data import ContinuousDataset, DiscreteDataset
+    from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
+    from causalbase.data._incomplete import Incomplete
 
     if name not in SCORE_NAMES:
         raise ValueError(f"score must be one of {SCORE_NAMES}, got {name!r}")
@@ -96,27 +104,42 @@ def make_score(
         raise ValueError(
             f"prior={prior!r} is a prior of the 'bdeu' and 'bds' scores only, not {name!r}"
         )
-    wanted = ContinuousDataset if name in CONTINUOUS_SCORES else DiscreteDataset
-    if not isinstance(data, wanted):
+    wanted: type = DiscreteDataset
+    if name in CONTINUOUS_SCORES:
+        wanted = ContinuousDataset
+    elif name == "mixed_bic":
+        wanted = MixedDataset
+    # The scores of amounts read the moments, which a table with gaps has too.
+    given: Any = data
+    kind = data.filled if isinstance(data, Incomplete) else data
+    if not isinstance(kind, wanted) or (kind is not given and wanted is DiscreteDataset):
         raise TypeError(f"the {name!r} score takes a {wanted.__name__}, got {type(data).__name__}")
-    if isinstance(data, ContinuousDataset):
+    if isinstance(kind, MixedDataset):
+        return MixedBICScore(
+            given,
+            degree=degree,
+            penalty_discount=penalty_discount,
+            expected_parents=expected_parents,
+            n_jobs=n_jobs,
+        )
+    if isinstance(kind, ContinuousDataset):
         if name == "bge":
             return BGeScore(
-                data,
+                given,
                 alpha_mu=ess,
                 alpha_w=alpha_w,
                 expected_parents=expected_parents,
                 n_jobs=n_jobs,
             )
         return GaussianBICScore(
-            data,
+            given,
             penalty_discount=penalty_discount,
             expected_parents=expected_parents,
             n_jobs=n_jobs,
         )
     if name in ("bdeu", "bds"):
         return BDeuScore(
-            data,
+            given,
             ess=ess,
             expected_parents=expected_parents,
             prior=prior,
@@ -124,5 +147,5 @@ def make_score(
             n_jobs=n_jobs,
         )
     return BICScore(
-        data, penalty_discount=penalty_discount, expected_parents=expected_parents, n_jobs=n_jobs
+        given, penalty_discount=penalty_discount, expected_parents=expected_parents, n_jobs=n_jobs
     )

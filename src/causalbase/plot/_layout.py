@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from causalbase.exceptions import CycleError
-from causalbase.graph import DAG
+from causalbase.graph import DAG, PAG
 from causalbase.plot._style import label_widths
 
 if TYPE_CHECKING:
@@ -53,21 +53,35 @@ class Layout:
     """For each arc ``(u, v)`` of the layered DAG, the nodes its route visits."""
 
 
-def as_dag(graph: DAG | PDAG) -> DAG:
-    """Return `graph` if it is a DAG, else a DAG of the class it describes."""
+def as_dag(graph: DAG | PDAG | PAG) -> DAG:
+    """Return `graph` if it is a DAG, else a DAG of the class it describes.
+
+    A DAG with latent variables need not have the edges of its PAG; the result
+    then follows its arrows as far as they close no cycle.
+    """
     if isinstance(graph, DAG):
         return graph
+    if isinstance(graph, PAG):
+        rank = {"-->": 0, "o->": 1, "o-o": 2, "<->": 3}
+        return _acyclic(
+            graph.num_nodes,
+            [(u, v) for u, _, v in sorted(graph.edges(), key=lambda e: rank[e[1]])],
+        )
     try:
         return graph.to_dag()
     except (ValueError, CycleError):
-        # Not extendable to a DAG: keep what does not close a cycle.
-        dag = DAG(graph.num_nodes)
-        for u, v in graph.directed_edges() + graph.undirected_edges():
-            try:
-                dag.add_edge(u, v)
-            except CycleError:
-                continue
-        return dag
+        return _acyclic(graph.num_nodes, graph.directed_edges() + graph.undirected_edges())
+
+
+def _acyclic(n: int, edges: list[tuple[int, int]]) -> DAG:
+    """Return a DAG with `edges`, each turned round if it would close a cycle as it is."""
+    dag = DAG(n)
+    for u, v in edges:
+        try:
+            dag.add_edge(u, v)
+        except CycleError:
+            dag.add_edge(v, u)
+    return dag
 
 
 def _layers(dag: DAG) -> list[int]:
@@ -170,7 +184,7 @@ def _isotonic(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     return np.repeat([s / c for s, c in zip(sums, counts, strict=True)], counts)
 
 
-def compute_layout(graph: DAG | PDAG, labels: Sequence[str]) -> Layout:
+def compute_layout(graph: DAG | PDAG | PAG, labels: Sequence[str]) -> Layout:
     """Lay out `graph`, its nodes in boxes as wide as `labels` need."""
     dag = as_dag(graph)
     n = dag.num_nodes
@@ -228,7 +242,7 @@ def compute_layout(graph: DAG | PDAG, labels: Sequence[str]) -> Layout:
     return Layout(np.column_stack([x, y]), np.array(widths), routes)
 
 
-def layered_layout(graph: DAG | PDAG, names: Sequence[str] | None = None) -> np.ndarray:
+def layered_layout(graph: DAG | PDAG | PAG, names: Sequence[str] | None = None) -> np.ndarray:
     """Return positions that draw `graph` in layers, every arc pointing down.
 
     The layers follow the longest path from a root, and the order within each
@@ -237,7 +251,7 @@ def layered_layout(graph: DAG | PDAG, names: Sequence[str] | None = None) -> np.
 
     Parameters
     ----------
-    graph : DAG or PDAG
+    graph : DAG, PDAG or PAG
         The graph to lay out.
     names : sequence of str, optional
         The node labels, whose lengths set how much room each node takes; the

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from causalbase.data._moments import moments
 from causalbase.scores._family import FamilyScore
 from causalbase.scores._gaussian_kernels import extension_parts, family_parts, gaussian_score
 
@@ -16,19 +17,6 @@ if TYPE_CHECKING:
     from causalbase.data import ContinuousDataset
 
 __all__ = ["GaussianBICScore"]
-
-
-def _covariance(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """Return the maximum likelihood covariance of the columns of `values`.
-
-    ``np.cov(values, rowvar=False)`` reads a single row as a single variable,
-    and no rows as NaN; both are all zeros here.
-    """
-    n_rows, n_vars = values.shape
-    if n_rows <= 1 or n_vars == 0:
-        return np.zeros((n_vars, n_vars))
-    cov: npt.NDArray[np.float64] = np.atleast_2d(np.cov(values, rowvar=False, bias=True))
-    return cov
 
 
 class _GaussianScore(FamilyScore):
@@ -170,14 +158,16 @@ class GaussianBICScore(_GaussianScore):
             raise ValueError(
                 f"penalty_discount must be positive and finite, got {penalty_discount}"
             )
-        rows, n = data.n_rows, data.n_vars
+        found = moments(data)
+        rows, n = found.n_rows, data.n_vars
         per_parameter = penalty_discount * math.log(max(rows, 1)) / 2
         k = np.arange(n)
         a = np.asarray(
             -rows / 2 * (math.log(2 * math.pi) + 1) - per_parameter * (k + 2), dtype=np.float64
         )
         b = np.full(n, -rows / 2, dtype=np.float64)
-        covariance = _covariance(np.asarray(data.values, dtype=np.float64))
+        covariance = found.covariance
         super().__init__(data, covariance, (a, b, 0.0), 1e-12, expected_parents, n_jobs)
+        self.n_rows = rows
         self.penalty_discount = float(penalty_discount)
         self.covariance = covariance

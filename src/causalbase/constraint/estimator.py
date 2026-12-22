@@ -1,4 +1,4 @@
-"""The constraint-based estimators: PC and CD-NOD."""
+"""The constraint-based estimators: PC, FCI and CD-NOD."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ import numpy as np
 from causalbase._base import Estimator, is_frame, named_adjacency
 from causalbase._validation import check_n_jobs
 from causalbase.constraint.citest import CI_TESTS, make_ci_test
+from causalbase.constraint.fci import FCIResult, fci
 from causalbase.constraint.pc import _check_args, cdnod, pc
-from causalbase.data import ContinuousDataset, DiscreteDataset
-from causalbase.data._kind import read_categories, read_numbers
-from causalbase.graph import PDAG
+from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset, as_mixed
+from causalbase.data._blocks import check_degree
+from causalbase.data._incomplete import Incomplete, check_missing, read
+from causalbase.graph import PAG, PDAG
 from causalbase.knowledge import constraints_of
 
 if TYPE_CHECKING:
@@ -25,31 +27,45 @@ if TYPE_CHECKING:
 
     from causalbase.constraint.citest import TestName
     from causalbase.constraint.pc import PCResult
+    from causalbase.data._incomplete import Kind, Missing
     from causalbase.data.dataset import DiscreteLike
     from causalbase.graph import DAG
     from causalbase.knowledge import Knowledge
 
-__all__ = ["CDNOD", "PC"]
+__all__ = ["CDNOD", "FCI", "PC"]
 
 
-def _check(alpha: object, test: object, max_cond_size: object, n_jobs: object) -> None:
+def _check(
+    alpha: object,
+    test: object,
+    max_cond_size: object,
+    n_jobs: object,
+    degree: object,
+    missing: object,
+) -> None:
     if test not in CI_TESTS:
         raise ValueError(f"test must be one of {CI_TESTS}, got {test!r}")
     _check_args(alpha, max_cond_size)
     check_n_jobs(n_jobs)
+    check_degree(degree)
+    check_missing(missing)
 
 
 def _encode(
-    test: TestName, X: DiscreteLike | ContinuousDataset | npt.ArrayLike
-) -> DiscreteDataset | ContinuousDataset:
-    data = read_numbers(X) if test == "fisherz" else read_categories(X)
+    test: TestName,
+    X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
+    missing: Missing,
+) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
+    kinds: dict[TestName, Kind] = {"mixed": "mixed", "fisherz": "numbers"}
+    data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
+    data = read(X, kinds.get(test, "categories"), missing)
     if data.n_rows == 0:
         raise ValueError("X has no rows")
     return data
 
 
 def _named_sepsets(
-    result: PCResult, names: Sequence[str]
+    result: PCResult | FCIResult, names: Sequence[str]
 ) -> dict[tuple[str, str], tuple[str, ...]]:
     return {
         (names[i], names[j]): tuple(names[k] for k in s) for (i, j), s in result.sepsets.items()
@@ -61,6 +77,8 @@ class _ConstraintEstimator(Estimator):
     test: TestName
     max_cond_size: int | None
     n_jobs: int
+    degree: int
+    missing: Missing
     knowledge: Knowledge | None
 
     cpdag_: PDAG
@@ -88,17 +106,27 @@ class PC(_ConstraintEstimator):
     alpha : float, default=0.05
         Significance level of the tests; a pair is independent when the
         p-value exceeds it, so smaller values keep more edges.
-    test : {"fisherz", "chisq", "gsq"}, default="fisherz"
+    test : {"fisherz", "chisq", "gsq", "mixed"}, default="fisherz"
         The test: Fisher's z of the partial correlation, for continuous data;
-        Pearson's chi-square or the G-test, for discrete data. See
-        :class:`~causalbase.constraint.FisherZ`,
-        :class:`~causalbase.constraint.ChiSquare` and
-        :class:`~causalbase.constraint.GSquare`.
+        Pearson's chi-square or the G-test, for discrete data; or a likelihood
+        ratio for data with both. See :class:`~causalbase.constraint.FisherZ`,
+        :class:`~causalbase.constraint.ChiSquare`,
+        :class:`~causalbase.constraint.GSquare` and
+        :class:`~causalbase.constraint.MixedTest`.
     max_cond_size : int or None, default=None
         Largest conditioning set tested. ``None`` is no limit.
     n_jobs : int, default=1
         Threads that test the pairs of a level of the skeleton search; -1 is
         every thread numba has. The result does not depend on it.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed"``; 1 tests linear relations
+        only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. With ``"em"``, ``"fisherz"`` and ``"mixed"`` estimate the
+        moments of the data by expectation maximisation, and the discrete
+        tests leave out of each test the rows that lack one of its variables.
     knowledge : Knowledge, optional
         What is known of the graph beforehand, such as arcs, forbidden arcs or the
         order in time of the variables; see :class:`~causalbase.Knowledge`.
@@ -169,22 +197,30 @@ class PC(_ConstraintEstimator):
         test: TestName = "fisherz",
         max_cond_size: int | None = None,
         n_jobs: int = 1,
+        degree: int = 3,
+        missing: Missing = "error",
         knowledge: Knowledge | None = None,
     ) -> None:
         self.alpha = alpha
         self.test = test
         self.max_cond_size = max_cond_size
         self.n_jobs = n_jobs
+        self.degree = degree
+        self.missing = missing
         self.knowledge = knowledge
 
-    def fit(self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike, y: None = None) -> Self:
+    def fit(
+        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+    ) -> Self:
         """Learn the structure of `X`.
 
         Parameters
         ----------
-        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
-            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``, and for
-            the discrete tests every distinct value of a column is a level.
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
+            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``; for the
+            discrete tests every distinct value of a column is a level; and for
+            ``"mixed"`` the columns of numbers are amounts and the others
+            categories.
         y : None
             Ignored.
 
@@ -195,16 +231,169 @@ class PC(_ConstraintEstimator):
         Raises
         ------
         ValueError
-            If `X` has no rows, a hyperparameter is out of range, or no graph
-            agrees with `knowledge`.
+            If `X` has no rows, or missing values with ``missing="error"``, a
+            hyperparameter is out of range, or no graph agrees with `knowledge`.
         """
-        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
-        data = _encode(self.test, X)
-        test = make_ci_test(self.test, data, self.n_jobs)
+        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs, self.degree, self.missing)
+        data = _encode(self.test, X, self.missing)
+        test = make_ci_test(self.test, data, self.n_jobs, self.degree)
         known = constraints_of(self.knowledge, data.n_vars, data.names)
         result = pc(test, self.alpha, self.max_cond_size, known)
         self.cpdag_ = result.cpdag
         self.dag_: DAG | None = result.dag
+        self.sepsets_ = _named_sepsets(result, data.names)
+        self.n_tests_ = result.n_tests
+        self.n_features_in_ = data.n_vars
+        self.feature_names_in_ = np.asarray(data.names, dtype=object)
+        return self
+
+
+class FCI(_ConstraintEstimator):
+    """Learn a causal structure when some variables may not be in the data, with FCI.
+
+    An unobserved common cause of two variables makes them dependent whatever is
+    held fixed, and the estimators that take every common cause to be in the
+    data draw an arc between them. FCI (Spirtes, Meek and Richardson, 1995;
+    Zhang, 2008) learns a :class:`~causalbase.graph.PAG` instead, whose edges
+    tell the cases apart: ``a --> b`` when `a` causes `b`, ``a <-> b`` when a
+    latent variable causes both, and circles where the data do not settle it.
+    See :func:`~causalbase.constraint.fci`.
+
+    Parameters
+    ----------
+    alpha : float, default=0.05
+        Significance level of the tests; a pair is independent when the
+        p-value exceeds it, so smaller values keep more edges.
+    test : {"fisherz", "chisq", "gsq", "mixed"}, default="fisherz"
+        The test: Fisher's z of the partial correlation, for continuous data;
+        Pearson's chi-square or the G-test, for discrete data; or a likelihood
+        ratio for data with both. See :class:`~causalbase.constraint.FisherZ`,
+        :class:`~causalbase.constraint.ChiSquare`,
+        :class:`~causalbase.constraint.GSquare` and
+        :class:`~causalbase.constraint.MixedTest`.
+    max_cond_size : int or None, default=None
+        Largest conditioning set tested. ``None`` is no limit.
+    n_jobs : int, default=1
+        Threads that test the pairs of a level of the skeleton search; -1 is
+        every thread numba has. The result does not depend on it.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed"``; 1 tests linear relations
+        only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. With ``"em"``, ``"fisherz"`` and ``"mixed"`` estimate the
+        moments of the data by expectation maximisation, and the discrete
+        tests leave out of each test the rows that lack one of its variables.
+    knowledge : Knowledge, optional
+        The order in time of the variables, as the ``tiers``, ``roots`` and
+        ``leaves`` of a :class:`~causalbase.Knowledge`. Required and forbidden
+        edges are refused, since an edge of a PAG need not be an arc.
+
+    Attributes
+    ----------
+    pag_ : PAG
+        The learned graph. Its ``causes(i, j)`` says whether a variable causes
+        another.
+    adjacency_ : pandas.DataFrame
+        The marks of `pag_` with the variable names: ``A[i, j]`` is the mark at
+        ``j`` of the edge between ``i`` and ``j``, 1 a circle, 2 an arrowhead and
+        3 a tail, and 0 without an edge.
+    sepsets_ : dict of (str, str) to tuple of str
+        For each pair of variables found independent, keyed by their names in
+        column order, the first set that separated them.
+    n_tests_ : int
+        Conditional independence tests run.
+    n_features_in_ : int
+        Number of variables.
+    feature_names_in_ : ndarray of str
+        Variable names.
+
+    Notes
+    -----
+    The price of asking for less is learning less: with every common cause in
+    the data, FCI leaves circles where PC draws arcs. It also runs more tests,
+    because two variables may only be separated by sets that have more than
+    their neighbours, and `max_cond_size` bounds both searches.
+
+    The data must not be selected by a consequence of the variables, as when
+    only the patients admitted to a hospital are recorded.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from causalbase import FCI
+    >>> rng = np.random.default_rng(0)
+    >>> a, d, latent = rng.normal(size=(3, 5000))
+    >>> data = pd.DataFrame({"a": a, "b": a + latent + rng.normal(size=5000)})
+    >>> data["c"] = d + latent + rng.normal(size=5000)
+    >>> data["d"] = d
+    >>> model = FCI(alpha=0.01).fit(data)
+    >>> model.pag_.edges()
+    [(0, 'o->', 1), (1, '<->', 2), (3, 'o->', 2)]
+    """
+
+    pag_: PAG
+
+    def __init__(
+        self,
+        alpha: float = 0.05,
+        test: TestName = "fisherz",
+        max_cond_size: int | None = None,
+        n_jobs: int = 1,
+        degree: int = 3,
+        missing: Missing = "error",
+        knowledge: Knowledge | None = None,
+    ) -> None:
+        self.alpha = alpha
+        self.test = test
+        self.max_cond_size = max_cond_size
+        self.n_jobs = n_jobs
+        self.degree = degree
+        self.missing = missing
+        self.knowledge = knowledge
+
+    @property
+    def adjacency_(self) -> pd.DataFrame:
+        """pandas.DataFrame: The marks of the learned graph, with the variable names."""
+        import pandas as pd
+
+        self._check_fitted("feature_names_in_")
+        names = self.feature_names_in_
+        return pd.DataFrame(self.pag_.marks.astype(int), index=names, columns=names)
+
+    def fit(
+        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+    ) -> Self:
+        """Learn the structure of `X`.
+
+        Parameters
+        ----------
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
+            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``; for the
+            discrete tests every distinct value of a column is a level; and for
+            ``"mixed"`` the columns of numbers are amounts and the others
+            categories.
+        y : None
+            Ignored.
+
+        Returns
+        -------
+        self
+
+        Raises
+        ------
+        ValueError
+            If `X` has no rows, or missing values with ``missing="error"``, a
+            hyperparameter is out of range, or `knowledge` has something else than an
+            order.
+        """
+        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs, self.degree, self.missing)
+        data = _encode(self.test, X, self.missing)
+        test = make_ci_test(self.test, data, self.n_jobs, self.degree)
+        result = fci(test, self.alpha, self.max_cond_size, self.knowledge)
+        self.pag_ = result.pag
         self.sepsets_ = _named_sepsets(result, data.names)
         self.n_tests_ = result.n_tests
         self.n_features_in_ = data.n_vars
@@ -228,15 +417,26 @@ class CDNOD(_ConstraintEstimator):
     ----------
     alpha : float, default=0.05
         Significance level of the tests.
-    test : {"fisherz", "chisq", "gsq"}, default="fisherz"
+    test : {"fisherz", "chisq", "gsq", "mixed"}, default="fisherz"
         The test, which also runs on C: with ``"fisherz"`` C is read as a
         number, so the test sees changes that are linear in it (any change,
-        with two contexts); with the discrete tests each value of C is a level.
+        with two contexts); with the discrete tests each value of C is a level;
+        with ``"mixed"`` it is a category if it is text, and an amount if it is
+        a number.
     max_cond_size : int or None, default=None
         Largest conditioning set tested. ``None`` is no limit.
     n_jobs : int, default=1
         Threads that test the pairs of a level of the skeleton search; -1 is
         every thread numba has. The result does not depend on it.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed"``; 1 tests linear relations
+        only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. With ``"em"``, ``"fisherz"`` and ``"mixed"`` estimate the
+        moments of the data by expectation maximisation, and the discrete
+        tests leave out of each test the rows that lack one of its variables.
     knowledge : Knowledge, optional
         What is known of the graph beforehand, such as arcs, forbidden arcs or the
         order in time of the variables; see :class:`~causalbase.Knowledge`.
@@ -271,7 +471,8 @@ class CDNOD(_ConstraintEstimator):
     as a number, so the test sees the changes that are linear in it: any
     change between two domains, but with several the changes must follow
     their numbering, as they do along a time index and need not across site
-    labels; for those, the discrete tests read each value of C as a level.
+    labels; for those, the discrete tests read each value of C as a level, and
+    ``"mixed"`` does if C is given as text.
 
     A variable in `changing_` is one whose own mechanism, how it depends on
     its parents, changes with C; one that only inherits a change from a parent
@@ -303,17 +504,21 @@ class CDNOD(_ConstraintEstimator):
         test: TestName = "fisherz",
         max_cond_size: int | None = None,
         n_jobs: int = 1,
+        degree: int = 3,
+        missing: Missing = "error",
         knowledge: Knowledge | None = None,
     ) -> None:
         self.alpha = alpha
         self.test = test
         self.max_cond_size = max_cond_size
         self.n_jobs = n_jobs
+        self.degree = degree
+        self.missing = missing
         self.knowledge = knowledge
 
     def fit(
         self,
-        X: DiscreteLike | ContinuousDataset | npt.ArrayLike,
+        X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
         c: npt.ArrayLike | str | int,
         y: None = None,
     ) -> Self:
@@ -321,9 +526,11 @@ class CDNOD(_ConstraintEstimator):
 
         Parameters
         ----------
-        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
-            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``, and for
-            the discrete tests every distinct value of a column is a level.
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
+            Of shape (n_rows, n_vars): real-valued for ``"fisherz"``; for the
+            discrete tests every distinct value of a column is a level; and for
+            ``"mixed"`` the columns of numbers are amounts and the others
+            categories.
         c : array-like of shape (n_rows,), str or int
             The context of each row (domain, site or time index), or the name
             or position of the column of `X` that holds it, which is then
@@ -338,13 +545,15 @@ class CDNOD(_ConstraintEstimator):
         Raises
         ------
         ValueError
-            If `X` has no rows, `c` does not have one value per row or names
-            no column, a hyperparameter is out of range, or no graph agrees
-            with `knowledge`.
+            If `X` has no rows, or missing values with ``missing="error"``, `c`
+            has some or does not have one value per row, it names no column, a
+            hyperparameter is out of range, or no graph agrees with `knowledge`.
         """
-        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
+        _check(self.alpha, self.test, self.max_cond_size, self.n_jobs, self.degree, self.missing)
         X, context, name = _split_context(X, c)
-        data = _encode(self.test, X)
+        if any(value is None or value != value for value in context.tolist()):
+            raise ValueError("c has missing values")
+        data = _encode(self.test, X, self.missing)
         if len(context) != data.n_rows:
             raise ValueError(f"c has {len(context)} values, expected one per row ({data.n_rows})")
         if name is None:
@@ -352,7 +561,7 @@ class CDNOD(_ConstraintEstimator):
             while name in data.names:
                 name += "_"
         augmented = _augment(data, context, name)
-        test = make_ci_test(self.test, augmented, self.n_jobs)
+        test = make_ci_test(self.test, augmented, self.n_jobs, self.degree)
         result = cdnod(test, -1, self.alpha, self.max_cond_size, self.knowledge)
 
         n = data.n_vars
@@ -391,8 +600,8 @@ def _split_context(
                 raise ValueError(f"c is not a column of X: {c!r}")
             j %= len(columns)
             return X.drop(columns=X.columns[j]), X.iloc[:, j].to_numpy(), columns[j]
-        if isinstance(X, (ContinuousDataset, DiscreteDataset)):
-            frame = X.to_pandas() if isinstance(X, DiscreteDataset) else _frame(X)
+        if isinstance(X, (ContinuousDataset, DiscreteDataset, MixedDataset)):
+            frame = _frame(X) if isinstance(X, ContinuousDataset) else X.to_pandas()
             return _split_context(frame, c)
         if isinstance(c, str):
             raise ValueError(f"c names a column, but X has no column names: {c!r}")
@@ -411,9 +620,23 @@ def _frame(data: ContinuousDataset) -> pd.DataFrame:
 
 
 def _augment(
-    data: DiscreteDataset | ContinuousDataset, context: npt.NDArray[Any], name: str
-) -> DiscreteDataset | ContinuousDataset:
+    data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete,
+    context: npt.NDArray[Any],
+    name: str,
+) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
     """Return `data` with `context` as its last column, named `name`."""
+    if isinstance(data, Incomplete):
+        filled: Any = _augment(data.filled, context, name)
+        return Incomplete(filled, np.pad(data.missing, ((0, 0), (0, 1))))
+    if isinstance(data, MixedDataset):
+        import pandas as pd
+
+        extra = as_mixed(pd.DataFrame({name: context}).infer_objects())
+        return MixedDataset(
+            np.column_stack([data.values, extra.values]),
+            [*data.names, name],
+            [*data.categories, *extra.categories],
+        )
     if isinstance(data, ContinuousDataset):
         try:
             values = np.asarray(context, dtype=float)

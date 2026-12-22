@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from causalbase import GES, Knowledge, OrderSearch  # noqa: E402
 from causalbase.datasets import load_alarm, load_asia, load_insurance  # noqa: E402
-from causalbase.graph import DAG, PDAG, dag_to_cpdag  # noqa: E402
+from causalbase.graph import DAG, PAG, PDAG, dag_to_cpdag, dag_to_pag  # noqa: E402
 from causalbase.metrics import compare_edges, shd  # noqa: E402
 from causalbase.plot import layered_layout, plot_graph, plot_trace  # noqa: E402
 from causalbase.plot._layout import NODE_HEIGHT, compute_layout  # noqa: E402
@@ -134,7 +134,7 @@ def test_plot_graph_takes_an_axes_positions_and_a_dag() -> None:
         plot_graph(truth, names=["a"])
     with pytest.raises(ValueError, match="pos"):
         plot_graph(truth, pos=pos[:3])
-    with pytest.raises(TypeError, match="DAG, a PDAG or a fitted estimator"):
+    with pytest.raises(TypeError, match="DAG, a PDAG, a PAG or a fitted estimator"):
         plot_graph("not a graph")  # type: ignore[arg-type]
 
 
@@ -274,3 +274,38 @@ def test_the_legend_stays_inside_the_axes_it_is_given() -> None:
     assert legend.y0 > axes[1].title.get_window_extent().y1
     lowest = min(p.get_window_extent().y0 for p in axes[0].patches)
     assert legend.y1 <= lowest
+
+
+def _confounded() -> DAG:
+    """0 -> 1 and 3 -> 2, with 4, which is latent, behind 1 and 2."""
+    return DAG.from_edges(5, [(0, 1), (3, 2), (4, 1), (4, 2)])
+
+
+def test_a_pag_is_drawn_with_a_mark_at_each_end() -> None:
+    pag = dag_to_pag(_confounded(), [4])  # 0 o-> 1 <-> 2 <-o 3
+    ax = plot_graph(pag, names=list("abcd"))
+    heads = [p for c in ax.collections for p in c.get_paths()]
+    circles = [p for p in ax.patches if isinstance(p, matplotlib.patches.Circle)]
+    assert len(heads) == 4 and len(circles) == 2
+    assert [t.get_text() for t in ax.texts] == list("abcd")
+
+
+def test_a_pag_is_compared_with_the_true_one() -> None:
+    truth = dag_to_pag(_confounded(), [4])
+    learned = dag_to_pag(DAG.from_edges(4, [(0, 1), (1, 2), (3, 2)]))
+    c = compare_edges(truth, learned)
+    assert sum(map(len, c[1:])) == shd(truth, learned) and len(c.correct) + shd(truth, learned) == 3
+    ax = plot_graph(learned, truth=truth)
+    texts = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert texts[0] == f"Correct ({len(c.correct)})"
+    assert texts[1] == f"Wrong marks ({len(c.misoriented)})"
+    # A true DAG without latent variables stands for its own PAG.
+    whole = DAG.from_edges(4, [(0, 1), (1, 2), (3, 2)])
+    legend = plot_graph(learned, truth=whole).get_legend()
+    assert legend.get_texts()[0].get_text() == "Correct (3)"
+
+
+def test_every_edge_of_a_pag_has_a_place_in_the_layout() -> None:
+    marks = np.where(~np.eye(5, dtype=bool), 1, 0)  # all circles, which no order fits
+    pos = layered_layout(PAG(marks))
+    assert len({tuple(p) for p in pos.tolist()}) == 5

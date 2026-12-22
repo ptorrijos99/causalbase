@@ -1,7 +1,7 @@
 """Structural distances and edge-recovery scores between two DAGs.
 
 * :func:`shd` counts the node pairs on which two graphs differ: an edge only
-  one has, or one they orient differently. It takes DAGs or PDAGs; on two
+  one has, or one they orient differently. It takes DAGs, PDAGs or PAGs; on two
   DAGs it is not invariant across a Markov equivalence class, so compare
   CPDAGs to measure what GES can identify.
 * :func:`smhd` compares the moral graphs, so it is invariant across the class.
@@ -16,10 +16,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from causalbase.graph.pag import PAG
 from causalbase.graph.undirected import moralize
 
 if TYPE_CHECKING:
@@ -67,8 +68,10 @@ class EdgeComparison(NamedTuple):
     missing: list[tuple[int, int]]
 
 
-def _marked(g: DAG | PDAG) -> dict[tuple[int, int], tuple[int, int]]:
+def _marked(g: DAG | PDAG | PAG) -> dict[tuple[int, int], tuple[int, int]]:
     """Map each adjacent pair ``(min, max)`` of `g` to the edge between its two nodes."""
+    if isinstance(g, PAG):
+        return {(min(u, v), max(u, v)): (u, v) for u, _, v in g.edges()}
     edges = g.directed_edges() if hasattr(g, "directed_edges") else g.edges()
     marked = {(min(u, v), max(u, v)): (u, v) for u, v in edges}
     for u, v in getattr(g, "undirected_edges", list)():
@@ -76,19 +79,29 @@ def _marked(g: DAG | PDAG) -> dict[tuple[int, int], tuple[int, int]]:
     return marked
 
 
-def compare_edges(true: DAG | PDAG, est: DAG | PDAG) -> EdgeComparison:
+def _ends(g1: DAG | PDAG | PAG, g2: DAG | PDAG | PAG) -> tuple[npt.NDArray[Any], npt.NDArray[Any]]:
+    """Return the matrices that tell the edges of two graphs apart."""
+    if isinstance(g1, PAG) and isinstance(g2, PAG):
+        return g1.marks, g2.marks
+    if isinstance(g1, PAG) or isinstance(g2, PAG):
+        raise TypeError("a PAG can only be compared with another; see dag_to_pag")
+    return g1.adjacency(), g2.adjacency()
+
+
+def compare_edges(true: DAG | PDAG | PAG, est: DAG | PDAG | PAG) -> EdgeComparison:
     """Sort the edges of `est` and `true` into correct, misoriented, extra and missing.
 
     The graphs are compared as given, edge mark by edge mark, as :func:`shd`
     compares them: pass the true CPDAG
-    (:func:`~causalbase.graph.dag_to_cpdag`) to judge an equivalence class.
+    (:func:`~causalbase.graph.dag_to_cpdag`) to judge an equivalence class, and
+    the true PAG (:func:`~causalbase.graph.dag_to_pag`) to judge another.
 
     Parameters
     ----------
-    true : DAG or PDAG
+    true : DAG, PDAG or PAG
         The true graph.
-    est : DAG or PDAG
-        The learned graph, with the same `num_nodes`.
+    est : DAG, PDAG or PAG
+        The learned graph, with the same `num_nodes`. A PAG goes with another.
 
     Returns
     -------
@@ -100,6 +113,8 @@ def compare_edges(true: DAG | PDAG, est: DAG | PDAG) -> EdgeComparison:
     ------
     ValueError
         If the graphs have a different number of nodes.
+    TypeError
+        If only one is a PAG.
 
     Examples
     --------
@@ -111,7 +126,7 @@ def compare_edges(true: DAG | PDAG, est: DAG | PDAG) -> EdgeComparison:
     """
     if true.num_nodes != est.num_nodes:
         raise ValueError(f"node count mismatch: {true.num_nodes} != {est.num_nodes}")
-    a_true, a_est = true.adjacency(), est.adjacency()
+    a_true, a_est = _ends(true, est)
     in_true, in_est = _marked(true), _marked(est)
     out = EdgeComparison([], [], [], [])
     for pair, edge in in_est.items():
@@ -177,32 +192,35 @@ def _prf(tp: int, n_pred: int, n_true: int) -> tuple[float, float, float]:
     return precision, recall, f1
 
 
-def shd(g1: DAG | PDAG, g2: DAG | PDAG) -> int:
+def shd(g1: DAG | PDAG | PAG, g2: DAG | PDAG | PAG) -> int:
     """Return the structural Hamming distance between two graphs.
 
     Parameters
     ----------
-    g1 : DAG or PDAG
+    g1 : DAG, PDAG or PAG
         First graph.
-    g2 : DAG or PDAG
-        Second graph, with the same `num_nodes` as `g1`.
+    g2 : DAG, PDAG or PAG
+        Second graph, with the same `num_nodes` as `g1`. A PAG goes with another.
 
     Returns
     -------
     int
         The number of node pairs that are adjacent in only one graph, or
         adjacent in both but marked differently (``u -> v``, ``v -> u`` or
-        ``u - v``). Between DAGs, the additions, deletions and reversals that
-        turn one into the other.
+        ``u - v``; between PAGs, some mark of the edge). Between DAGs, the
+        additions, deletions and reversals that turn one into the other.
 
     Raises
     ------
     ValueError
         If `g1` and `g2` have a different number of nodes.
+    TypeError
+        If only one is a PAG.
     """
     if g1.num_nodes != g2.num_nodes:
         raise ValueError(f"node count mismatch: {g1.num_nodes} != {g2.num_nodes}")
-    differing = g1.adjacency() ^ g2.adjacency()
+    first, second = _ends(g1, g2)
+    differing = first != second
     return int(np.triu(differing | differing.T, 1).sum())
 
 

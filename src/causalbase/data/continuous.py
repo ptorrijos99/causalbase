@@ -131,7 +131,8 @@ class ContinuousDataset:
         for col in df.columns:
             if not pd.api.types.is_numeric_dtype(df[col]):
                 raise ValueError(
-                    f"column {col!r} is not numeric; ContinuousDataset requires real-valued columns"
+                    f"column {col!r} is not numeric; for amounts and categories together "
+                    "use criterion='mixed_bic' or test='mixed'"
                 )
         return cls(df.to_numpy(dtype=np.float64), names)
 

@@ -1,6 +1,6 @@
 """Bayesian network structure learning and causal discovery.
 
-Nine estimators cover the common cases:
+Ten estimators cover the common cases:
 
 * :class:`GES` learns a causal structure, and :class:`XGES` does so with a
   search that removes edges as it goes.
@@ -12,8 +12,9 @@ Nine estimators cover the common cases:
 * :class:`RCD` learns a linear non-Gaussian model from continuous data through
   its higher-order cumulants, with HC-LiNGAM and HC among its settings.
 * :class:`PC` learns a causal structure from conditional independence
-  tests, and :class:`CDNOD` from data whose causal mechanisms change between
-  domains, sites or over time.
+  tests, :class:`FCI` does so when some variables may not be in the data, and
+  :class:`CDNOD` when causal mechanisms change between domains, sites or over
+  time.
 
 All of them take what is known beforehand (arcs, forbidden arcs, an order in
 time) as a :class:`Knowledge`. :class:`Bootstrap` learns with any of them from
@@ -41,9 +42,9 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from causalbase._compile import compile_kernels
-    from causalbase.constraint import CDNOD, PC
+    from causalbase.constraint import CDNOD, FCI, PC
     from causalbase.exact import ExactSearch
-    from causalbase.graph import DAG, PDAG
+    from causalbase.graph import DAG, PAG, PDAG
     from causalbase.knowledge import Knowledge
     from causalbase.lingam import RCD
     from causalbase.order import FLOP, OrderSearch
@@ -55,8 +56,10 @@ __version__ = "0.3.0"
 __all__ = [
     "CDNOD",
     "DAG",
+    "FCI",
     "FLOP",
     "GES",
+    "PAG",
     "PC",
     "PDAG",
     "RCD",
@@ -74,6 +77,7 @@ __all__ = [
 # without the others.
 _HOMES = {
     "DAG": "causalbase.graph",
+    "PAG": "causalbase.graph",
     "PDAG": "causalbase.graph",
     "Knowledge": "causalbase.knowledge",
     "GES": "causalbase.search",
@@ -86,6 +90,7 @@ _HOMES = {
     "Bootstrap": "causalbase.resampling",
     "PC": "causalbase.constraint",
     "CDNOD": "causalbase.constraint",
+    "FCI": "causalbase.constraint",
     "compile_kernels": "causalbase._compile",
 }
 

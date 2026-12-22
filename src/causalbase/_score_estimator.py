@@ -9,9 +9,18 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 
 from causalbase._base import Estimator, named_adjacency
+from causalbase._structural_em import structural_em
 from causalbase._validation import check_n_jobs, check_positive
-from causalbase.data import ContinuousDataset, DiscreteDataset, as_continuous, as_discrete
-from causalbase.data._kind import read_categories, read_numbers
+from causalbase.data import (
+    ContinuousDataset,
+    DiscreteDataset,
+    MixedDataset,
+    as_continuous,
+    as_discrete,
+    as_mixed,
+)
+from causalbase.data._blocks import check_degree
+from causalbase.data._incomplete import Incomplete, check_missing, read
 from causalbase.graph import DAG, PDAG
 from causalbase.knowledge import check_knowledge, constraints_of
 from causalbase.scores import CONTINUOUS_SCORES, PRIORS, SCORE_NAMES, make_score
@@ -22,6 +31,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from typing_extensions import Self
 
+    from causalbase.data._incomplete import Kind, Missing
     from causalbase.data.dataset import DiscreteLike
     from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore, Prior, ScoreName
@@ -33,9 +43,10 @@ Init = Literal["ges", "xges"]
 """The algorithms whose network gives an order search its first order."""
 
 SCORE_PARAMETERS = """\
-    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge"}, default="bdeu"
-        The score: BDeu, BDs or BIC over categorical data, or the BIC or BGe
-        of a linear Gaussian model over continuous data. BDs (Scutari, 2016)
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
         spreads BDeu's equivalent sample size over the parent configurations
         seen in the data only; it is not score-equivalent (see
         :class:`~causalbase.scores.BDeuScore`).
@@ -52,11 +63,21 @@ SCORE_PARAMETERS = """\
         7.6.5's, with `expected_parents` as Tetrad's structure prior (see
         :class:`~causalbase.scores.BDeuScore`).
     penalty_discount : float, default=1.0
-        Multiplier of the penalty of the two BIC criteria; larger values give
+        Multiplier of the penalty of the three BIC criteria; larger values give
         sparser structures.
     alpha_w : float or None, default=None
         Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
         ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
 """
 """The numpydoc entries of the score's hyperparameters, shared by every estimator."""
 
@@ -103,6 +124,8 @@ class ScoreEstimator(Estimator):
     prior: Prior
     penalty_discount: float
     alpha_w: float | None
+    degree: int
+    missing: Missing
     n_jobs: int
     knowledge: Knowledge | None
 
@@ -127,6 +150,8 @@ class ScoreEstimator(Estimator):
             raise ValueError(f"penalty_discount must be finite, got {self.penalty_discount!r}")
         if self.alpha_w is not None:
             check_positive("alpha_w", self.alpha_w)
+        check_degree(self.degree)
+        check_missing(self.missing)
         check_n_jobs(self.n_jobs)
         check_knowledge(self.knowledge)
         random_state = getattr(self, "random_state", None)
@@ -146,15 +171,36 @@ class ScoreEstimator(Estimator):
         return self.knowledge
 
     def _encode(
-        self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike
-    ) -> DiscreteDataset | ContinuousDataset:
-        if self.criterion in CONTINUOUS_SCORES:
-            return read_numbers(X)
-        return read_categories(X)
+        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike
+    ) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
+        kind: Kind = "categories"
+        if self.criterion == "mixed_bic":
+            kind = "mixed"
+        elif self.criterion in CONTINUOUS_SCORES:
+            kind = "numbers"
+        found: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
+        found = read(X, kind, self.missing)
+        return found
+
+    def _score(
+        self, data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
+    ) -> FamilyScore:
+        """Return the score of `criterion` over `data`."""
+        return make_score(
+            self.criterion,
+            data,  # type: ignore[arg-type]
+            ess=self.ess,
+            expected_parents=self.expected_parents,
+            prior=self.prior,
+            penalty_discount=self.penalty_discount,
+            alpha_w=self.alpha_w,
+            n_jobs=self.n_jobs,
+            degree=self.degree,
+        )
 
     def fit(
         self,
-        X: DiscreteLike | ContinuousDataset | npt.ArrayLike,
+        X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
         y: None = None,
         initial_graph: DAG | PDAG | None = None,
     ) -> Self:
@@ -162,10 +208,12 @@ class ScoreEstimator(Estimator):
 
         Parameters
         ----------
-        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
             Of shape (n_rows, n_vars). For the discrete criteria every distinct
             value of a column is a level; for ``"gaussian_bic"`` and ``"bge"``
-            the columns are real-valued.
+            the columns are real-valued; for ``"mixed_bic"`` the columns of
+            numbers are amounts and the others (text, booleans, pandas
+            categories) categories.
         y : None
             Ignored.
         initial_graph : DAG or PDAG, optional
@@ -184,7 +232,8 @@ class ScoreEstimator(Estimator):
         Raises
         ------
         ValueError
-            If `X` has no rows, `initial_graph` has another number of nodes,
+            If `X` has no rows, or missing values with ``missing="error"``,
+            `initial_graph` has another number of nodes,
             no graph agrees with `knowledge` or it names an unknown variable,
             or a hyperparameter is out of range (including ``prior="tetrad"``
             with a criterion other than ``"bdeu"``).
@@ -201,17 +250,15 @@ class ScoreEstimator(Estimator):
                 )
             start = initial_graph if isinstance(initial_graph, DAG) else initial_graph.to_dag()
         known = constraints_of(self._knowledge(), data.n_vars, data.names)
-        score = make_score(
-            self.criterion,
-            data,
-            ess=self.ess,
-            expected_parents=self.expected_parents,
-            prior=self.prior,
-            penalty_discount=self.penalty_discount,
-            alpha_w=self.alpha_w,
-            n_jobs=self.n_jobs,
-        )
-        result = self._search(score, start, known)
+        if isinstance(data, Incomplete) and isinstance(data.filled, DiscreteDataset):
+            seed = getattr(self, "random_state", None) or 0
+            result, data = structural_em(
+                data, lambda table: self._search(self._score(table), start, known), int(seed)
+            )
+            score = self._score(data)
+        else:
+            score = self._score(data)
+            result = self._search(score, start, known)
         self.dag_ = result.dag
         self.cpdag_ = result.cpdag
         self.score_ = score.score_dag(result.dag)
@@ -222,19 +269,21 @@ class ScoreEstimator(Estimator):
         self._data = data
         return self
 
-    def score(self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike, y: None = None) -> float:
+    def score(
+        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+    ) -> float:
         """Return the mean log likelihood per row of `X` under the learned network.
 
         The parameters are learned from the training data: by a BDeu prior of
         equivalent sample size `ess` for categorical data, by maximum
-        likelihood for continuous data. Higher is better, so a scikit-learn
+        likelihood for continuous and mixed data. Higher is better, so a scikit-learn
         parameter search can select the hyperparameters on held-out rows.
 
         Parameters
         ----------
-        X : DiscreteDataset, ContinuousDataset, pandas.DataFrame or array-like
-            Rows over the training variables, with no level the training data
-            lacks.
+        X : DiscreteDataset, ContinuousDataset, MixedDataset, pandas.DataFrame or array-like
+            Rows over the training variables, with no missing value and no
+            level the training data lacks.
         y : None
             Ignored.
 
@@ -248,14 +297,25 @@ class ScoreEstimator(Estimator):
             If `X` has other variables, or a level the training data lacks.
         """
         self._check_fitted("dag_")
-        if isinstance(self._data, DiscreteDataset):
-            test: DiscreteDataset | ContinuousDataset = as_discrete(
+        train = self._data
+        kind = train.filled if isinstance(train, Incomplete) else train
+        if isinstance(kind, DiscreteDataset):
+            test: DiscreteDataset | ContinuousDataset | MixedDataset = as_discrete(
                 X,  # type: ignore[arg-type]
-                self._data.categories,
+                kind.categories,
             )
+        elif isinstance(kind, MixedDataset):
+            test = as_mixed(X, kind.categories)
         else:
             test = as_continuous(X)  # type: ignore[arg-type]
-        return log_likelihood(self.dag_, self._data, test, ess=self.ess) / max(test.n_rows, 1)
+        total = log_likelihood(
+            self.dag_,
+            train,
+            test,
+            ess=self.ess,
+            degree=self.degree,
+        )
+        return total / max(test.n_rows, 1)
 
     @property
     def adjacency_(self) -> pd.DataFrame:
