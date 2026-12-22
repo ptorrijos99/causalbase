@@ -13,6 +13,7 @@ FITS = textwrap.dedent(
     """
     import sys
     import numpy as np
+    import pandas as pd
     import numba.core.event as event
 
     compiled = []
@@ -46,6 +47,19 @@ FITS = textwrap.dedent(
             for n_jobs in (1, 2):
                 cb.PC(test=test, n_jobs=n_jobs, knowledge=knowledge).fit(data)
         cb.RCD(knowledge=knowledge).fit(x)
+    gaps, labels = pd.DataFrame(x), asia.data.to_pandas()
+    gaps.iloc[::7, 1], labels.iloc[::7, 1] = np.nan, None
+    for data, missing in ((x, "error"), (gaps, "em")):
+        for cls, options in (
+            (cb.GES, {}), (cb.XGES, {}), (cb.HillClimbing, {}), (cb.OrderSearch, orders),
+            (cb.FLOP, orders), (cb.ExactSearch, {}),
+        ):
+            cls("mixed_bic", missing=missing, **options).fit(data)
+        for n_jobs in (1, 2):
+            cb.PC(test="mixed", missing=missing, n_jobs=n_jobs).fit(data)
+    cb.GES(missing="em").fit(labels), cb.GES("bge", missing="em").fit(gaps)
+    for test, data in (("chisq", labels), ("gsq", labels), ("fisherz", gaps), ("mixed", gaps)):
+        cb.FCI(test=test, missing="em", knowledge=cb.Knowledge(roots=[0])).fit(data)
     learned = cb.GES().fit(asia.data)
     shd(learned.cpdag_, asia.truth), sid(asia.truth, learned.dag_), fsim(asia.truth, learned.dag_)
     print(sorted(set(compiled)))
@@ -74,6 +88,27 @@ def test_a_fit_that_compiles_says_so_once(tmp_path) -> None:  # type: ignore[no-
     said = _python(["-c", fast + code + "; cb.PC(n_jobs=2).fit(np.eye(9))"], tmp_path)
     assert said.stderr.count("python -m causalbase compile") == 1
     assert "compile" not in _python(["-c", fast + code], tmp_path).stderr
+
+
+def test_a_process_that_dies_leaves_its_work_to_the_rest(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """As one does without memory for what it compiles."""
+    from causalbase import _compile
+
+    ran = []
+
+    def run(names: list[str], folder: str | None) -> None:
+        ran.append((names, folder))
+        if folder and names == ["flop-discrete"]:
+            raise RuntimeError("no memory")
+
+    monkeypatch.setattr(_compile, "_run", run)
+    _compile.compile_kernels(2)
+    assert ran[-1] == (list(_compile._TASKS), None) and len(ran) == len(_compile._TASKS) + 1
+
+    assert _compile._claim(str(tmp_path / "a"), "dead") and _compile._claim(str(tmp_path / "b"))
+    assert not _compile._claim(str(tmp_path / "a"), "other")
+    _compile._release(str(tmp_path), "dead")  # who waits for "a" waits no longer
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "a.done", "b"]
 
 
 def test_the_jobs_are_checked() -> None:

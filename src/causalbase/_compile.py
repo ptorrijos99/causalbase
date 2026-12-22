@@ -158,16 +158,28 @@ _TASKS = {
 """What to run so that every kernel is compiled, each in a process, from the slowest."""
 
 
-def _claim(path: str) -> bool:
-    """Create the file `path`; return whether no other process had."""
+def _claim(path: str, owner: str = "") -> bool:
+    """Create the file `path`, signed by `owner`; return whether no other process had."""
     try:
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL))
+        file = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except (FileExistsError, PermissionError):  # the second, on Windows, as it is removed
         return False
+    os.write(file, owner.encode())
+    os.close(file)
     return True
 
 
-def _share_work(folder: str) -> bool:
+def _release(folder: str, owner: str) -> None:
+    """Let the others go on without what a process that died had claimed."""
+    for claim in Path(folder).iterdir():
+        if claim.name != "lock" and claim.suffix != ".done" and claim.read_text() == owner:
+            _claim(f"{claim}.done")
+    lock = Path(folder, "lock")
+    if lock.exists() and lock.read_text() == owner:
+        lock.unlink()
+
+
+def _share_work(folder: str, owner: str) -> bool:
     """Have the processes given `folder` compile each function once among them.
 
     One that needs what another is compiling waits for it, and loads it from
@@ -191,7 +203,7 @@ def _share_work(folder: str) -> bool:
     def shared_load(self: Any, sig: Any, target: Any) -> Any:
         found = load(self, sig, target)
         claim = claim_of(self, sig)
-        if found is not None or _claim(claim):
+        if found is not None or _claim(claim, owner):
             return found
         # Waits only go from a function to one it calls, so they cannot form a cycle.
         limit = time.monotonic() + _PATIENCE
@@ -200,7 +212,7 @@ def _share_work(folder: str) -> bool:
         return load(self, sig, target)
 
     def shared_save(self: Any, sig: Any, data: Any) -> None:
-        while not _claim(lock):
+        while not _claim(lock, owner):
             time.sleep(0.002)
         try:
             save(self, sig, data)
@@ -252,7 +264,14 @@ def compile_kernels(n_jobs: int = -1) -> float:
     workers = min((os.cpu_count() or 1) if n_jobs == -1 else n_jobs, len(_TASKS))
     if workers > 1:
         with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(workers) as pool:
-            for _ in pool.map(lambda name: _run([name], folder), _TASKS):
+
+            def run(name: str) -> None:
+                try:
+                    _run([name], folder)
+                except RuntimeError:  # for want of memory, most likely
+                    _release(folder, name)
+
+            for _ in pool.map(run, _TASKS):
                 pass
     # Whatever is left, all of it with one process.
     _run(list(_TASKS), None)
@@ -262,7 +281,7 @@ def compile_kernels(n_jobs: int = -1) -> float:
 def _main(names: list[str]) -> None:
     notice.enabled = False
     folder = os.environ.get(_SHARED)
-    if folder and not _share_work(folder):
+    if folder and not _share_work(folder, names[0]):
         return  # the last process, which runs alone, compiles it
     for name in names:
         task, discrete = _TASKS[name]
