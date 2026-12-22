@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from causalbase.graph import DAG, PDAG
-from causalbase.graph.cpdag import dag_to_cpdag
 
 
 def _neighbours(pdag: PDAG) -> list[list[int]]:
@@ -83,38 +82,3 @@ def test_to_dag_keeps_directed_edges_and_adds_no_v_structure() -> None:
     cycle.add_directed(2, 0)
     with pytest.raises(ValueError, match="no consistent"):
         cycle.to_dag()
-
-
-def test_complete_in_place_gives_the_cpdag_and_the_pairs_it_changed() -> None:
-    for seed in range(20):
-        rng = np.random.default_rng(seed)
-        n = int(rng.integers(2, 25))
-        order = rng.permutation(n)
-        edges = [
-            (int(order[i]), int(order[j]))
-            for i in range(n)
-            for j in range(i + 1, n)
-            if rng.random() < 0.2
-        ]
-        dag = DAG.from_edges(n, edges)
-        pdag = PDAG.from_dag(dag)
-        before = pdag.adjacency()
-        pairs = pdag._complete_in_place()
-        want = dag_to_cpdag(dag)
-        assert pdag == want
-        assert np.array_equal(pdag._adjacency(), want.adjacency())
-        changed = before != want.adjacency()
-        assert sorted(map(tuple, pairs.tolist())) == sorted(
-            {(min(u, v), max(u, v)) for u, v in zip(*np.nonzero(changed), strict=True)}
-        )
-        assert len(pdag._complete_in_place()) == 0
-
-
-def test_complete_in_place_without_extension_raises_and_keeps_the_graph() -> None:
-    pdag = PDAG(4)
-    for u, v in [(0, 1), (1, 2), (2, 3), (3, 0)]:
-        pdag.add_undirected(u, v)
-    before = pdag.copy()
-    with pytest.raises(ValueError, match="no consistent extension"):
-        pdag._complete_in_place()
-    assert pdag == before

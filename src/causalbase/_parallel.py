@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -28,12 +29,20 @@ def n_threads(n_jobs: int) -> int:
     return available if n_jobs == -1 else min(int(n_jobs), available)
 
 
+_LOOPS = threading.RLock()
+
+
 @contextmanager
 def numba_threads(threads: int) -> Iterator[None]:
-    """Run the compiled kernels inside on `threads` threads, restoring the count after."""
-    previous = numba.get_num_threads()
-    numba.set_num_threads(threads)
-    try:
-        yield
-    finally:
-        numba.set_num_threads(previous)
+    """Run the parallel kernels inside on `threads` threads, restoring the count after.
+
+    One Python thread at a time: the pool numba falls back on without OpenMP or
+    TBB ends the process when two of them start a parallel loop at once.
+    """
+    with _LOOPS:
+        previous = numba.get_num_threads()
+        numba.set_num_threads(threads)
+        try:
+            yield
+        finally:
+            numba.set_num_threads(previous)

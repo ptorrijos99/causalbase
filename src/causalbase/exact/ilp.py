@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numba import njit, prange
@@ -36,12 +36,18 @@ from causalbase.exact.dp import (
     _threads_of,
     counted,
     gaussian_parts,
+    over_all,
+    possible_parents,
+    required_first,
     walk_parent_sets,
 )
 from causalbase.graph import DAG
 from causalbase.scores._compiled import engine_of
 from causalbase.scores.gaussian import _GaussianScore
 from causalbase.search._result import SearchResult
+
+if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints
 
 __all__: list[str] = []
 
@@ -76,17 +82,18 @@ def _limited_scores(
         ids = np.full(n * mc, -1, dtype=np.int16)
         made = np.zeros(n, dtype=np.int32)
         cell = np.zeros(n * r, dtype=np.int16)
-        hist = np.zeros((4, n + 1), dtype=np.int64)
-        keys = np.zeros(256)
-        n_keys = np.zeros(1, dtype=np.int64)
-        table = np.full((256, min(n + 1, 512)), np.nan)
+        counts = np.zeros((2, n + 1), dtype=np.int64)
+        # The terms of the likelihood under the priors used last.
+        kept = np.full(256, np.nan)
+        turn = np.zeros(1, dtype=np.int64)
+        terms = np.full((256, min(n + 2, 512), 2), np.nan)
         masks = np.zeros(kmax + 1, dtype=np.int64)
         nxt = np.zeros(kmax + 1, dtype=np.int64)
         pos = starts[i]
         G = _refine(gs[0], cols[i], cards[i], gs[1], ids, made, child, r, cell)
         S = np.int64(1) << i
         s, K = _score(
-            G, r, _qf(S, cards, m), ess, priors[1], cell, hist, keys, n_keys, table, kind, per
+            G, r, _qf(S, cards, m), ess, priors[1], cell, counts, kept, turn, terms, kind, per
         )
         out_masks[pos] = S
         out_scores[pos] = s
@@ -109,10 +116,10 @@ def _limited_scores(
                 ess,
                 priors[depth + 1],
                 cell,
-                hist,
-                keys,
-                n_keys,
-                table,
+                counts,
+                kept,
+                turn,
+                terms,
                 kind,
                 per,
             )
@@ -162,7 +169,9 @@ def _check_width(p: int) -> None:
         )
 
 
-def limited_candidates(score: Any, v: int, max_size: int) -> tuple[np.ndarray, np.ndarray, int]:
+def limited_candidates(
+    score: Any, v: int, max_size: int, knowledge: Constraints | None = None
+) -> tuple[np.ndarray, np.ndarray, int]:
     """Candidate parent sets of ``v`` among the sets of at most ``max_size`` variables.
 
     Returns the candidates as bitmasks over the other variables (bit ``b`` is
@@ -171,30 +180,42 @@ def limited_candidates(score: Any, v: int, max_size: int) -> tuple[np.ndarray, n
     BIC are scored by the counting kernels, the Gaussian scores by those of
     :mod:`causalbase.exact._gaussian`, any other score by
     :func:`~causalbase.exact.dp.walk_parent_sets`. The masks are int64, so the
-    data may have at most 64 variables.
+    data may have at most 64 variables. With `knowledge`, only the sets with
+    possible parents and every required arc, those with more of the required
+    parents first.
     """
     score = engine_of(score)
     _check_width(int(score.n_vars))
+    others = possible_parents(int(score.n_vars), v, knowledge)
     with numba_threads(_threads_of(score)):
-        masks, scores, total = _all_limited(score, v, max_size)
+        masks, scores, total = _all_limited(score, v, others, max_size)
     order = np.argsort(masks)
     masks, scores = masks[order], scores[order]
     sizes = np.array([bin(int(x)).count("1") for x in masks], dtype=np.int64)
-    keep = _sparse_candidates(masks, scores, sizes, min(max_size, int(score.n_vars) - 1))
+    first = scores
+    if knowledge is not None:
+        first, _, _ = required_first(masks, scores, others, v, knowledge)
+    keep = _sparse_candidates(masks, first, sizes, min(max_size, len(others)))
+    if knowledge is not None:
+        for b, u in enumerate(others.tolist()):
+            if knowledge.must[u, v] and not knowledge.must[v, u]:
+                keep &= (masks >> b) & 1 == 1
+        masks = over_all(masks, others, v)
     cm, cs = masks[keep], scores[keep]
-    o = np.lexsort((cm, -cs))
+    o = np.lexsort((cm, -first[keep]))
     return cm[o], cs[o], total
 
 
-def _all_limited(score: Any, v: int, max_size: int) -> tuple[np.ndarray, np.ndarray, int]:
-    """Score every parent set of ``v`` of at most ``max_size`` variables, in no set order."""
-    p = int(score.n_vars)
-    m = p - 1
+def _all_limited(
+    score: Any, v: int, others: np.ndarray, max_size: int
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Score every parent set of ``v`` of at most ``max_size`` of ``others``, in no set order."""
+    m = len(others)
     k = min(max_size, m)
     found = counted(score, m)
     gaussian = isinstance(score, _GaussianScore)
     if found is None and not gaussian:
-        masks, scores = walk_parent_sets(score, v, max_size, prune=False)
+        masks, scores = walk_parent_sets(score, v, others, max_size, prune=False)
         return masks, scores, len(masks)
     counts = np.array(
         [sum(math.comb(m - 1 - i, s) for s in range(k)) for i in range(m)], dtype=np.int64
@@ -210,7 +231,6 @@ def _all_limited(score: Any, v: int, max_size: int) -> tuple[np.ndarray, np.ndar
         return masks, scores, total
     if found is not None:
         data = found.data
-        others = np.array([u for u in range(p) if u != v], dtype=np.int64)
         values = np.asarray(data.values)
         _limited_scores(
             np.ascontiguousarray(values[:, others].T.astype(np.uint8)),
@@ -227,7 +247,7 @@ def _all_limited(score: Any, v: int, max_size: int) -> tuple[np.ndarray, np.ndar
             found.per,
         )
     else:
-        M, a, b, c, floor = gaussian_parts(score, v)
+        M, a, b, c, floor = gaussian_parts(score, v, others)
         gaussian_limited_scores(M, a, b, c, floor, k, starts, masks, scores)
     return masks, scores, total
 
@@ -243,6 +263,7 @@ def _ilp_search(
     start_order: Sequence[int] | None,
     time_limit: float | None,
     verbose: bool,
+    knowledge: Constraints | None,
 ) -> SearchResult:
     """Optimal DAG among those whose parent sets have at most ``max_size`` variables.
 
@@ -270,12 +291,15 @@ def _ilp_search(
     n_scored: list[int]
     cands, n_scored = [], []
     for v in range(p):
-        cm, cs, total = limited_candidates(score, v, max_size)
+        cm, cs, total = limited_candidates(score, v, max_size, knowledge)
         cands.append([(frozenset(_to_vars(x, v)), float(s)) for x, s in zip(cm, cs, strict=True)])
         n_scored.append(total)
         if verbose:
             print(f"  var {v}: {total} sets, {len(cm)} candidates", flush=True)
     t1 = time.perf_counter()
+    unfit = f"no network with at most {max_size} parents per variable agrees with the knowledge"
+    if not all(cands):
+        raise ValueError(unfit)
 
     model = Model()
     if not verbose:
@@ -286,6 +310,17 @@ def _ilp_search(
     model.setMaximize()
     for v in range(p):
         model.addCons(quicksum(x[v]) == 1)
+    if knowledge is not None:
+        for u, v in np.argwhere(np.triu(knowledge.must & knowledge.must.T)).tolist():
+            either = [
+                x[a][i]
+                for a, b in ((u, v), (v, u))
+                for i, (ps, _) in enumerate(cands[a])
+                if b in ps
+            ]
+            if not either:
+                raise ValueError(unfit)
+            model.addCons(quicksum(either) == 1)
 
     def meeting(C: frozenset[int]) -> list[tuple[int, int]]:
         """Return the families of the members of ``C`` whose parent set meets ``C``."""
@@ -482,6 +517,8 @@ def _ilp_search(
         needscons=False,
     )
     if start_order is not None:
+        if knowledge is not None:
+            start_order = knowledge.order(start_order)
         pos = {v: i for i, v in enumerate(start_order)}
         sol = model.createSol()
         for v in range(p):
@@ -491,6 +528,10 @@ def _ilp_search(
         model.addSol(sol)
     model.optimize()
     t2 = time.perf_counter()
+    if model.getNSols() == 0:
+        if model.getStatus() == "infeasible":
+            raise ValueError(unfit)
+        raise TimeoutError(f"no network that agrees with the knowledge in {time_limit} s")
     sol = model.getBestSol()
     chosen = [
         next(i for i in range(len(x[v])) if model.getSolVal(sol, x[v][i]) > 0.5) for v in range(p)
@@ -510,4 +551,4 @@ def _ilp_search(
         "dual_bound": model.getDualbound(),
         "n_clusters": len(added),
     }
-    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info)
+    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge)

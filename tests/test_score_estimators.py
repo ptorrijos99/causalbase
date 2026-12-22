@@ -194,7 +194,7 @@ SCORE_ARGUMENTS = ["criterion", "ess", "expected_parents", "prior", "penalty_dis
 @pytest.mark.parametrize("cls", ESTIMATORS)
 def test_every_estimator_takes_and_documents_the_same_score_parameters(cls):
     names = list(inspect.signature(cls.__init__).parameters)[1:]
-    assert names[: len(SCORE_ARGUMENTS)] == SCORE_ARGUMENTS and names[-1] == "n_jobs"
+    assert names[: len(SCORE_ARGUMENTS)] == SCORE_ARGUMENTS and names[-1] == "knowledge"
     doc = inspect.getdoc(cls)
     assert dedent(SCORE_PARAMETERS) in doc and dedent(RESULT_ATTRIBUTES) in doc
     assert set(inspect.signature(cls.fit).parameters) == {"self", "X", "y", "initial_graph"}

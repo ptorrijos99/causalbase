@@ -40,19 +40,21 @@ data. *JMLR*, 21(89), 1-53.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from numbers import Integral, Real
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from causalbase.graph.pdag import PDAG
+from causalbase.knowledge import check_knowledge, constraints_on
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
     from causalbase.constraint.citest import CITest
     from causalbase.graph.dag import DAG
+    from causalbase.knowledge import Constraints, Knowledge
 
 __all__ = ["CDNODResult", "PCResult", "cdnod", "pc"]
 
@@ -136,24 +138,37 @@ def _check_args(alpha: object, max_cond_size: object) -> None:
         )
 
 
-def _skeleton(test: CITest, alpha: float, max_cond_size: int | None) -> Skeleton:
-    """Return the adjacency, first separating sets, separating nodes, tests run and last level."""
+def _skeleton(
+    test: CITest, alpha: float, max_cond_size: int | None, knowledge: Constraints | None
+) -> Skeleton:
+    """Return the adjacency, first separating sets, separating nodes, tests run and last level.
+
+    A pair apart is separated by the parents of one of the two, so with
+    `knowledge` a set only takes neighbours that may be parents of the variable
+    whose they are.
+    """
     n = test.n_vars
     adj = ~np.eye(n, dtype=bool)
+    may = adj if knowledge is None else knowledge.may
+    kept = np.zeros((n, n), dtype=bool)
+    if knowledge is not None:
+        kept = knowledge.must | knowledge.must.T
     sepsets: dict[Pair, tuple[int, ...]] = {}
     separating: dict[Pair, frozenset[int]] = {}
     n_tests = 0
     level = -1
-    while n:
-        deg = adj.sum(axis=1).astype(np.int64)
-        if int(deg.max()) - 1 <= level or (max_cond_size is not None and level >= max_cond_size):
+    while max_cond_size is None or level < max_cond_size:
+        near = adj & may.T  # near[x, v]: v is a neighbour of x that may be its parent
+        deg = near.sum(axis=1).astype(np.int64)
+        tested = adj & ~kept & (deg[:, None] - near > level)
+        if not tested.any():
             break
         level += 1
         # The neighbours of each variable at the start of the level, in increasing order.
-        nbr = np.argsort(~adj, axis=1, kind="stable")[:, : int(deg.max())].astype(np.int64)
-        xs, ys = np.nonzero(adj & (deg - 1 >= level)[:, None])
+        nbr = np.argsort(~near, axis=1, kind="stable")[:, : int(deg.max())].astype(np.int64)
+        xs, ys = np.nonzero(tested)
         xs, ys = xs.astype(np.int64), ys.astype(np.int64)
-        found, first, used, tests = test._separate_level(adj, nbr, deg, xs, ys, level, alpha)
+        found, first, used, tests = test._separate_level(near, nbr, deg, xs, ys, level, alpha)
         n_tests += int(tests.sum())
         hit = np.flatnonzero(found)
         lo = np.minimum(xs[hit], ys[hit]).tolist()
@@ -175,6 +190,8 @@ def _skeleton(test: CITest, alpha: float, max_cond_size: int | None) -> Skeleton
             separating.update((pair, frozenset(v)) for pair, v in nodes.items())
         adj[xs[hit], ys[hit]] = False
         adj[ys[hit], xs[hit]] = False
+    if knowledge is not None:
+        adj &= may | may.T
     return adj, sepsets, separating, n_tests, level
 
 
@@ -249,9 +266,27 @@ def _orient(
     adj: npt.NDArray[np.bool_],
     separating_nodes: dict[Pair, frozenset[int]],
     context: int | None = None,
+    knowledge: Constraints | None = None,
 ) -> PDAG:
-    """Orient the skeleton `adj`: the context's edges, colliders, then Meek's rules."""
+    """Orient the skeleton `adj`: what is known, the context, colliders, then Meek's rules.
+
+    A pair that only the knowledge sets apart has no separating set, and no rule
+    reads anything from it.
+    """
     marks = _Marks(adj)
+    if knowledge is not None:
+        only = adj & knowledge.may & ~knowledge.may.T
+        arcs = [*np.argwhere(only & knowledge.must), *np.argwhere(only & ~knowledge.must)]
+        for u, v in ((int(u), int(v)) for u, v in arcs):
+            if marks.reaches(v, u):  # no graph with these edges agrees: one has to go
+                marks.G[u, v] = marks.G[v, u] = 0
+            else:
+                marks.orient(u, v)
+        adj = marks.G != 0
+
+    def separated(x: int, z: int) -> bool:
+        return (min(x, z), max(x, z)) in separating_nodes
+
     if context is not None:
         for v in np.flatnonzero(adj[context]).tolist():
             marks.orient(context, v)
@@ -261,6 +296,7 @@ def _orient(
         # none may close a directed cycle through y.
         if (
             x < z
+            and separated(x, z)
             and y not in separating_nodes[(x, z)]
             and not marks.directed(y, x)
             and not marks.directed(y, z)
@@ -271,9 +307,9 @@ def _orient(
             marks.orient(z, y)
 
     pairs = marks.adjacencies()
-    unshielded = marks.triples(pairs, shielded=False)
+    unshielded = [t for t in marks.triples(pairs, shielded=False) if separated(t[0], t[2])]
     triangles = marks.triples(pairs, shielded=True)
-    kites = marks.kites(triangles)
+    kites = [kite for kite in marks.kites(triangles) if separated(kite[1], kite[2])]
     changed = True
     while changed:
         changed = False
@@ -304,13 +340,33 @@ def _orient(
             ):
                 marks.orient(i, w)
                 changed = True
+        if knowledge is None:
+            continue
+        # R4: i - j -> w -> k and i - k, j and k apart, i and w adjacent, gives i -> k. Only
+        # the directions of the knowledge can bring it about.
+        for i, a, b, w in kites:
+            for j, k in ((a, b), (b, a)):
+                if (
+                    marks.undirected(i, j)
+                    and marks.directed(j, w)
+                    and marks.directed(w, k)
+                    and marks.undirected(i, k)
+                    and not marks.reaches(k, i)
+                ):
+                    marks.orient(i, k)
+                    changed = True
 
     G = marks.G
     directed = (G == TAIL) & (G.T == ARROW)
     return PDAG.from_adjacency(directed | (adj & ~directed.T))
 
 
-def pc(test: CITest, alpha: float = 0.05, max_cond_size: int | None = None) -> PCResult:
+def pc(
+    test: CITest,
+    alpha: float = 0.05,
+    max_cond_size: int | None = None,
+    knowledge: Knowledge | Constraints | None = None,
+) -> PCResult:
     """Learn a CPDAG with the PC algorithm (PC-stable).
 
     Parameters
@@ -323,6 +379,10 @@ def pc(test: CITest, alpha: float = 0.05, max_cond_size: int | None = None) -> P
     max_cond_size : int or None, default=None
         Largest conditioning set tried. ``None`` goes on while some variable
         has enough neighbours.
+    knowledge : Knowledge, optional
+        What is known of the graph. A pair is then only tested given variables
+        that may be parents of one of the two, required edges are not tested, and
+        the edges take the directions known before any other.
 
     Returns
     -------
@@ -331,7 +391,8 @@ def pc(test: CITest, alpha: float = 0.05, max_cond_size: int | None = None) -> P
     Raises
     ------
     ValueError
-        If `alpha` is not in (0, 1), or `max_cond_size` is negative.
+        If `alpha` is not in (0, 1), `max_cond_size` is negative, or no graph
+        agrees with `knowledge`.
 
     Examples
     --------
@@ -342,12 +403,17 @@ def pc(test: CITest, alpha: float = 0.05, max_cond_size: int | None = None) -> P
     [(0, 2), (1, 2), (2, 3)]
     """
     _check_args(alpha, max_cond_size)
-    adj, sepsets, nodes, n_tests, level = _skeleton(test, float(alpha), max_cond_size)
-    return PCResult(_orient(adj, nodes), sepsets, nodes, n_tests, level)
+    known = constraints_on(knowledge, test)
+    adj, sepsets, nodes, n_tests, level = _skeleton(test, float(alpha), max_cond_size, known)
+    return PCResult(_orient(adj, nodes, knowledge=known), sepsets, nodes, n_tests, level)
 
 
 def cdnod(
-    test: CITest, context: int = -1, alpha: float = 0.05, max_cond_size: int | None = None
+    test: CITest,
+    context: int = -1,
+    alpha: float = 0.05,
+    max_cond_size: int | None = None,
+    knowledge: Knowledge | None = None,
 ) -> CDNODResult:
     """Learn a causal graph from nonstationary or heterogeneous data with CD-NOD.
 
@@ -373,6 +439,9 @@ def cdnod(
         Significance level of the tests.
     max_cond_size : int or None, default=None
         Largest conditioning set tried; ``None`` for no limit.
+    knowledge : Knowledge, optional
+        What is known of the graph, as in :func:`pc`. That C has no causes is
+        added to it.
 
     Returns
     -------
@@ -382,8 +451,8 @@ def cdnod(
     Raises
     ------
     ValueError
-        If `alpha` is not in (0, 1), `max_cond_size` is negative, or `context`
-        is not a variable of the test.
+        If `alpha` is not in (0, 1), `max_cond_size` is negative, `context` is
+        not a variable of the test, or no graph agrees with `knowledge`.
 
     Notes
     -----
@@ -409,6 +478,10 @@ def cdnod(
     if isinstance(context, bool) or not isinstance(context, Integral) or not -n <= context < n:
         raise ValueError(f"context must be a variable index in [{-n}, {n}), got {context!r}")
     c = int(context) % n
-    adj, sepsets, nodes, n_tests, level = _skeleton(test, float(alpha), max_cond_size)
+    check_knowledge(knowledge)
+    known = None
+    if knowledge:
+        known = constraints_on(replace(knowledge, roots=[*knowledge.roots, c]), test)
+    adj, sepsets, nodes, n_tests, level = _skeleton(test, float(alpha), max_cond_size, known)
     changing = tuple(int(v) for v in np.flatnonzero(adj[c]))
-    return CDNODResult(_orient(adj, nodes, context=c), sepsets, nodes, n_tests, level, c, changing)
+    return CDNODResult(_orient(adj, nodes, c, known), sepsets, nodes, n_tests, level, c, changing)

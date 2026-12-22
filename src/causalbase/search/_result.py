@@ -10,6 +10,7 @@ from causalbase.graph.cpdag import dag_to_cpdag
 
 if TYPE_CHECKING:
     from causalbase.graph import DAG, PDAG
+    from causalbase.knowledge import Constraints
 
 __all__ = ["SearchResult"]
 
@@ -38,7 +39,8 @@ class SearchResult:
         What else the search reports, by name; each function lists its keys.
     cpdag : PDAG
         The Markov equivalence class of `dag`, which GES and XGES learn
-        directly.
+        directly. If the search was given knowledge, only the DAGs of the class
+        that agree with it, so more edges can have a direction.
     """
 
     dag: DAG
@@ -46,8 +48,11 @@ class SearchResult:
     n_iter: int
     trace: list[tuple[float, int, float]] = field(default_factory=list)
     info: dict[str, Any] = field(default_factory=dict)
+    _constraints: Constraints | None = field(default=None, repr=False, compare=False)
 
     @cached_property
     def cpdag(self) -> PDAG:
         """PDAG: The Markov equivalence class of `dag`, as its CPDAG."""
-        return dag_to_cpdag(self.dag)
+        cpdag = dag_to_cpdag(self.dag)
+        known = self._constraints
+        return known.orient(cpdag) if known is not None and known.directed else cpdag

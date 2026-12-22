@@ -1,7 +1,7 @@
 """Greedy Equivalence Search, Extremely Greedy Equivalence Search, and hill climbing over DAGs."""
 
+from causalbase.knowledge import Knowledge
 from causalbase.search._ges import ges
-from causalbase.search._knowledge import Knowledge
 from causalbase.search._result import SearchResult
 from causalbase.search._xges import xges
 from causalbase.search.estimator import GES, XGES, HillClimbing

@@ -8,7 +8,6 @@ import numpy as np
 
 from causalbase.graph._export import to_dot, to_networkx
 from causalbase.graph._kernels import (
-    complete_marks,
     consistent_extension,
     link,
     unlink,
@@ -228,39 +227,6 @@ class PDAG:
             self._amat[u, v] = self._amat[v, u] = False
         if self._nbr is not None and self._deg is not None:
             unlink(self._nbr, self._deg, u, v)
-
-    def _complete_in_place(self) -> npt.NDArray[np.int64]:
-        """Make this PDAG the CPDAG of the equivalence class it extends to, in place.
-
-        Returns the pairs ``(u, v)``, ``u < v``, whose marks changed, in
-        increasing order. The work is proportional to the number of edges.
-
-        Raises
-        ------
-        ValueError
-            If this PDAG has no consistent extension; it is then left as it was.
-        """
-        amat = self._adjacency()
-        nbr, deg = self._neighbour_lists()
-        pairs: npt.NDArray[np.int64]
-        pairs, ok = complete_marks(amat.view(np.uint8), nbr, deg)
-        if not ok:
-            raise ValueError("the graph has no consistent extension")
-        for u, v in pairs.tolist():
-            for a, b in ((u, v), (v, u)):
-                self._undirected[a].discard(b)
-                self._children[a].discard(b)
-                self._parents[a].discard(b)
-            if amat[u, v] and amat[v, u]:
-                self._undirected[u].add(v)
-                self._undirected[v].add(u)
-            elif amat[u, v]:
-                self._children[u].add(v)
-                self._parents[v].add(u)
-            else:
-                self._children[v].add(u)
-                self._parents[u].add(v)
-        return pairs
 
     def directed_edges(self) -> list[tuple[int, int]]:
         """Return all directed edges, sorted."""

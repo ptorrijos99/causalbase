@@ -1,4 +1,4 @@
-r"""The Insert and Delete operators of Greedy Equivalence Search (Chickering, 2002).
+r"""The operators of GES and XGES in plain Python, which the compiled ones are tested against.
 
 * Insert `(x, y, T)` adds ``x -> y`` between non-adjacent nodes and orients
   ``t - y`` as ``t -> y`` for each `t` in `T`, a subset of the undirected
@@ -26,9 +26,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-
-from causalbase.graph._kernels import semidirected_reach_lists
-from causalbase.search._kernels import keep_better
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -71,7 +68,6 @@ size, so equal families can differ by a few ulps of the score. Treating that
 residue as an improvement would add edges that exist only in the rounding.
 """
 
-_NO_NODES = np.zeros(0, dtype=np.int32)
 _EMPTY: frozenset[int] = frozenset()
 
 
@@ -94,12 +90,28 @@ def semidirected_reachable(pdag: PDAG, source: int, avoid: frozenset[int]) -> np
     a node is unblocked from `source` exactly when it is reached and not in
     `avoid`.
     """
-    avoid_array = np.fromiter(avoid, dtype=np.int32, count=len(avoid)) if avoid else _NO_NODES
-    nbr, deg = pdag._neighbour_lists()
-    reached: npt.NDArray[np.bool_] = semidirected_reach_lists(
-        pdag._adjacency().view(np.uint8), nbr, deg, source, avoid_array
-    )
+    amat = pdag._adjacency()
+    reached = np.zeros(pdag.num_nodes, dtype=np.bool_)
+    reached[source] = True
+    stack = [source]
+    while stack:
+        for w in np.flatnonzero(amat[stack.pop()] & ~reached).tolist():
+            reached[w] = True
+            if w not in avoid:
+                stack.append(w)
     return reached
+
+
+def keep_better(  # type: ignore[no-untyped-def]
+    xs, s_with, s_without, rel_tol, best, which, index
+) -> bool:
+    """Record in `best` and `which` the nodes of `xs` that subset `index` improves on."""
+    recorded = False
+    for x, s in zip(xs.tolist(), s_with.tolist(), strict=True):
+        delta = s - s_without
+        if delta > rel_tol * max(abs(s), abs(s_without), 1.0) and delta > best[x]:
+            best[x], which[x], recorded = delta, index, True
+    return recorded
 
 
 def _clique_extensions(

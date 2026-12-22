@@ -3,25 +3,32 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from causalbase.search import _operators as ops
-from causalbase.search._engine import check_cycles, marginal_sources, xges0
-from causalbase.search._ges import _check_limit, _check_score, _start, value
+import numpy as np
+
+from causalbase.knowledge import constraints_on
+from causalbase.search import _kernels as kernels
+from causalbase.search._engine import (
+    DELETE,
+    INSERT,
+    REVERSE,
+    Climb,
+    Engine,
+    marginal_pairs,
+    rules_of,
+)
+from causalbase.search._ges import _check_limit, _check_score, _start, member, value
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
     from causalbase.graph import DAG, PDAG
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import Score
-    from causalbase.search._engine import Pair
-    from causalbase.search._knowledge import Knowledge
 
 __all__ = ["xges"]
 
-_Runner = Callable[["PDAG", "frozenset[Pair]", "set[int] | None", bool, bool], "tuple[PDAG, float]"]
-"""XGES-0 from a graph, with banned pairs, the nodes an edit changed, whether to end
-with a full pass, and whether it may edit the graph it is given."""
+_XGES0 = (DELETE, REVERSE, INSERT)
 
 
 def xges(
@@ -30,7 +37,7 @@ def xges(
     *,
     extended: bool = True,
     max_t_size: int | None = None,
-    knowledge: Knowledge | None = None,
+    knowledge: Knowledge | Constraints | None = None,
     max_parents: int | None = None,
     one_edge_faithfulness: bool = False,
 ) -> SearchResult:
@@ -89,107 +96,99 @@ def xges(
     score, n_vars = _check_score(score)
     _check_limit("max_t_size", max_t_size)
     _check_limit("max_parents", max_parents)
-    sources = marginal_sources(score, n_vars) if one_edge_faithfulness else None
-    steps = 0
-
-    def run(
-        pdag: PDAG,
-        banned: frozenset[Pair],
-        changed: set[int] | None,
-        exhaustive: bool,
-        in_place: bool,
-    ) -> tuple[PDAG, float]:
-        nonlocal steps
-        result, gain, done = xges0(
-            score,
-            pdag,
-            max_t_size=max_t_size,
-            knowledge=knowledge,
-            max_parents=max_parents,
-            sources=sources,
-            banned=banned,
-            changed=changed,
-            exhaustive=exhaustive,
-            in_place=in_place,
-        )
-        steps += done
-        return result, gain
-
+    known = constraints_on(knowledge, original)
     t0 = time.perf_counter()
-    cpdag = _start(n_vars, initial_graph, knowledge)
-    trace = [(0.0, 0, value(original, cpdag))]
-    cpdag, _ = run(cpdag, frozenset(), None, True, True)
-    best = value(original, cpdag)
+    engine = Engine(
+        score,
+        allowed=rules_of(
+            n_vars,
+            knowledge=known,
+            screen=marginal_pairs(score, n_vars) if one_edge_faithfulness else None,
+        ),
+        max_t_size=max_t_size,
+        max_parents=max_parents,
+        knowledge=known,
+    )
+    climb = engine.start(_start(n_vars, initial_graph, known))
+    trace = [(0.0, 0, value(original, climb.pdag(), known))]
+    steps = engine.climb(climb, _XGES0)
+    best = value(original, climb.pdag(), known)
     if steps:
         trace.append((time.perf_counter() - t0, steps, best))
     rounds = 0
     if extended:
-        scale = max(abs(value(score, cpdag)), 1.0)
+        tol = kernels.REL_TOL * max(abs(value(score, climb.pdag(), known)), 1.0)
+        free = engine.rules.allowed.copy()
         # As in the climb, a score that is not score-equivalent can bring the rounds back
         # to a graph they started from; they stop then (never with a score-equivalent one).
-        seen = {hash(cpdag)} if check_cycles(score) else None
+        seen = {climb.key()} if engine.check_cycles else None
         while True:
-            cpdag = _force_deletions(score, cpdag, run, knowledge, ops._REL_TOL * scale)
+            climb, done = _force_deletions(engine, climb, tol)
+            steps += done
             rounds += 1
-            now = value(original, cpdag)
+            now = value(original, climb.pdag(), known)
             if now > best:
                 best = now
                 trace.append((time.perf_counter() - t0, steps, best))
             # The bars may hold back an improving Insert or Reverse; free them and see.
-            free, gain = run(cpdag, frozenset(), set(), True, False)
-            if gain <= ops._REL_TOL * scale or (seen is not None and hash(free) in seen):
+            engine.rules.allowed[:] = free
+            again = _again(climb, engine)
+            steps += engine.climb(again, _XGES0)
+            if again.gain <= tol or (seen is not None and again.key() in seen):
                 break
-            cpdag = free
+            climb = again
             if seen is not None:
-                seen.add(hash(cpdag))
-    dag = cpdag.to_dag()
-    return SearchResult(dag, value(original, dag), steps, trace, {"rounds": rounds})
+                seen.add(climb.key())
+    dag = member(climb.pdag(), known)
+    return SearchResult(dag, value(original, dag), steps, trace, {"rounds": rounds}, known)
 
 
-def _force_deletions(
-    score: Score, cpdag: PDAG, run: _Runner, knowledge: Knowledge | None, tol: float
-) -> PDAG:
-    """Try each Delete of `cpdag`, improving or not, followed by XGES-0; keep any gain.
+def _again(climb: Climb, engine: Engine) -> Climb:
+    """Return a climb from a copy of the graph of `climb`, with every child to score."""
+    adj, nbr, deg = climb.graph
+    graph = kernels.Graph(adj.copy(), nbr.copy(), deg.copy())
+    return Climb(graph, engine.n, engine.words, pending=True)
+
+
+def _force_deletions(engine: Engine, climb: Climb, tol: float) -> tuple[Climb, int]:
+    """Try each Delete, improving or not, followed by XGES-0; keep any gain.
 
     A trial starts from what the forced deletion changed, since the rest of the
-    graph is at XGES-0's optimum, and tracks the paths it cuts instead of
-    re-scoring every child at the end; an accepted one is completed by a full
-    XGES-0 before the search goes on. Each pass tries the Deletes of the graph
-    it started from, best first, re-derived on the current graph; a pass that
-    accepts none ends the search. Accepting needs a gain above `tol`.
+    graph is at XGES-0's optimum, and ends at XGES-0's optimum again. Each pass
+    tries the Deletes of the graph it started from, best first, re-derived on
+    the current graph; a pass that accepts none ends the search. Accepting
+    needs a gain above `tol`. Returns the climb it ends at and the operators
+    applied; the bars it leaves are in the rules of `engine`.
     """
-    n = cpdag.num_nodes
-    banned: frozenset[tuple[int, int]] = frozenset()
+    allowed = engine.rules.allowed
+    bar = np.uint8(1 << DELETE)
     # Graphs accepted, to stop if one comes back (see `xges`).
-    seen = {hash(cpdag)} if check_cycles(score) else None
+    seen = {climb.key()} if engine.check_cycles else None
+    steps = 0
     accepted = True
     while accepted:
         accepted = False
         moves = sorted(
             (-delta, x, y)
-            for y in range(n)
-            for x, (delta, _) in ops.deletes_into(score, cpdag, y, improving=False).items()
-            if knowledge is None or knowledge.may_remove(x, y)
+            for y in range(engine.n)
+            for x, (delta, _) in engine.operators(climb, DELETE, y, improving=False).items()
         )
         for _, x, y in moves:
-            current = ops.deletes_into(score, cpdag, y, frozenset({x}), improving=False)
+            current = engine.operators(climb, DELETE, y, improving=False)
             if x not in current:
                 continue  # no longer an edge into `y`
-            delta, h = current[x]
-            trial = cpdag.copy()
-            ops.apply_delete(trial, x, y, h)
-            changed = {x, y, *h, *trial._complete_in_place().ravel().tolist()}
-            tried = banned | {(x, y)}
-            result, gain = run(trial, tried, changed, False, True)
-            if result == cpdag or delta + gain <= tol:
+            delta, subset = current[x]
+            before = allowed[x, y]
+            allowed[x, y] = before & bar  # neither an Insert nor a Reverse may bring it back
+            trial = engine.force(climb, DELETE, x, y, subset)
+            steps += engine.climb(trial, _XGES0, exhaustive=False)
+            if delta + trial.gain <= tol or trial.key() == climb.key():
+                allowed[x, y] = before
                 continue
-            banned = tried
-            # Nothing cached to start from: the climb re-scores every child once and goes on.
-            cpdag, _ = run(result, banned, set(), True, True)
-            if seen is not None:
-                key = hash(cpdag)
-                if key in seen:
-                    return cpdag
-                seen.add(key)
+            climb = trial
             accepted = True
-    return cpdag
+            if seen is not None:
+                if climb.key() in seen:
+                    return climb, steps
+                seen.add(climb.key())
+    return climb, steps

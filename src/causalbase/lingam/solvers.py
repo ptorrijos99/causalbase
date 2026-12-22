@@ -40,6 +40,7 @@ import numpy as np
 import numpy.typing as npt
 
 from causalbase.graph import DAG
+from causalbase.knowledge import constraints_of
 from causalbase.lingam.coefficients import estimate_b_from_cov, estimate_b_lasso_from_cov
 from causalbase.lingam.cumulants import (
     Cumulants,
@@ -51,6 +52,8 @@ from causalbase.lingam.tau import tau_matrix_3rd, tau_matrix_4th
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    from causalbase.knowledge import Constraints, Knowledge
 
 __all__ = ["LambdaSelection", "Pruning", "RCDResult", "exact_order", "rcd", "rcd_exact"]
 
@@ -147,12 +150,17 @@ def _coefficients(
     n_samples: int,
     pruning: Pruning,
     lambda_selection: LambdaSelection,
+    knowledge: Constraints | None = None,
 ) -> npt.NDArray[np.float64]:
     if pruning == "adaptive_lasso":
         return estimate_b_lasso_from_cov(
-            causal_order, cov, n_samples=n_samples, lambda_selection=lambda_selection
+            causal_order,
+            cov,
+            n_samples=n_samples,
+            lambda_selection=lambda_selection,
+            knowledge=knowledge,
         )
-    return estimate_b_from_cov(causal_order, cov)
+    return estimate_b_from_cov(causal_order, cov, knowledge=knowledge)
 
 
 def _ratio(num: npt.NDArray[np.float64], den: float) -> npt.NDArray[np.float64]:
@@ -161,12 +169,24 @@ def _ratio(num: npt.NDArray[np.float64], den: float) -> npt.NDArray[np.float64]:
     return np.clip(num / den, -_RATIO_CLIP, _RATIO_CLIP)
 
 
-def _deflated_order(cur: Cumulants, order: int, method: Method) -> list[int]:
+def _source(
+    sums: npt.NDArray[np.float64], active: Sequence[int], knowledge: Constraints | None
+) -> int:
+    """Return the position in `active` of the most exogenous variable that can come first."""
+    if knowledge is not None:
+        block = knowledge.before[np.ix_(active, active)]
+        sums = np.where(block.any(axis=0), np.inf, sums)
+    return int(np.argmin(sums))
+
+
+def _deflated_order(
+    cur: Cumulants, order: int, method: Method, knowledge: Constraints | None = None
+) -> list[int]:
     """Remove one source at a time from the cumulants in `cur`, in place."""
     active = list(range(len(cur["cov"])))
     causal_order: list[int] = []
     while len(active) > 1:
-        s = active.pop(int(np.argmin(_tau_row_sums(cur, order, np.asarray(active)))))
+        s = active.pop(_source(_tau_row_sums(cur, order, np.asarray(active)), active, knowledge))
         causal_order.append(s)
         r = np.asarray(active)
         rr = np.ix_(r, r)
@@ -223,6 +243,7 @@ def rcd(
     order: Literal[3, 4] | None = None,
     pruning: Pruning = "adaptive_lasso",
     lambda_selection: LambdaSelection = "fixed",
+    knowledge: Knowledge | Constraints | None = None,
 ) -> RCDResult:
     """Find the causal order from the cumulants, then estimate the coefficients.
 
@@ -244,6 +265,10 @@ def rcd(
         Penalty selection for the adaptive lasso. ``"fixed"`` sets it to 0.01
         times the mean variance of the parents; ``"bic"`` picks it from a grid
         by BIC.
+    knowledge : Knowledge, optional
+        What is known of the graph, by column index: the order respects it, the
+        arcs it rules out get no coefficient, and those it requires are neither
+        penalised nor pruned.
 
     Returns
     -------
@@ -261,15 +286,18 @@ def rcd(
         raise ValueError(f"method must be one of {_METHODS}, got {method!r}")
     k = _resolve_order(stats, order)
     cov = np.asarray(stats["cov"], dtype=np.float64)
+    known = constraints_of(knowledge, len(cov), None)
     if method == "sort":
         causal_order = np.argsort(
             _tau_row_sums(stats, k, np.arange(len(cov))), kind="stable"
         ).tolist()
+        if known is not None:
+            causal_order = known.order(causal_order)
     else:
         keys = ("c3", "c12", "c21") if k == 3 else ("c4", "c13", "c31", "c22")
         cur = {key: np.array(stats[key], dtype=np.float64) for key in ("cov", *keys)}
-        causal_order = _deflated_order(cur, k, method)
-    coef = _coefficients(causal_order, cov, _n_samples(stats), pruning, lambda_selection)
+        causal_order = _deflated_order(cur, k, method, known)
+    coef = _coefficients(causal_order, cov, _n_samples(stats), pruning, lambda_selection, known)
     return RCDResult(tuple(causal_order), coef)
 
 
@@ -277,6 +305,7 @@ def exact_order(
     first: Cumulants,
     deflate: Callable[[int, npt.NDArray[np.float64]], Cumulants],
     order: Literal[3, 4] | None = None,
+    knowledge: Constraints | None = None,
 ) -> list[int]:
     """Run the order search of :func:`rcd_exact` over data held anywhere.
 
@@ -294,6 +323,8 @@ def exact_order(
         the result.
     order : {3, 4} or None, optional
         Which tau discriminator to use; as in :func:`rcd`.
+    knowledge : Constraints, optional
+        The order respects it.
 
     Returns
     -------
@@ -305,7 +336,7 @@ def exact_order(
     causal_order: list[int] = []
     stats = first
     while len(active) > 1:
-        src = int(np.argmin(_tau_row_sums(stats, k, np.arange(len(active)))))
+        src = _source(_tau_row_sums(stats, k, np.arange(len(active))), active, knowledge)
         causal_order.append(active.pop(src))
         cov = np.asarray(stats["cov"], dtype=np.float64)
         betas = cov[:, src] / max(float(cov[src, src]), 1e-15)
@@ -320,6 +351,7 @@ def _exact_from_blocks(
     order: Literal[3, 4],
     pruning: Pruning,
     lambda_selection: LambdaSelection,
+    knowledge: Knowledge | Constraints | None = None,
 ) -> RCDResult:
     """Run :func:`rcd_exact` on data split into blocks of rows, deflating each block."""
     _check_estimation(pruning, lambda_selection)
@@ -335,9 +367,10 @@ def _exact_from_blocks(
         return pooled()
 
     first = pooled()
-    causal_order = exact_order(first, deflate, order)
+    known = constraints_of(knowledge, len(first["cov"]), None)
+    causal_order = exact_order(first, deflate, order, known)
     coef = _coefficients(
-        causal_order, np.asarray(first["cov"]), int(first["n"]), pruning, lambda_selection
+        causal_order, np.asarray(first["cov"]), int(first["n"]), pruning, lambda_selection, known
     )
     return RCDResult(tuple(causal_order), coef)
 
@@ -348,6 +381,7 @@ def rcd_exact(
     order: Literal[3, 4] = 4,
     pruning: Pruning = "adaptive_lasso",
     lambda_selection: LambdaSelection = "fixed",
+    knowledge: Knowledge | Constraints | None = None,
 ) -> RCDResult:
     """Find the causal order by deflating the data after each source, as HC does.
 
@@ -362,7 +396,7 @@ def rcd_exact(
         The data, shape ``(n, p)``.
     order : {3, 4}, optional
         Which tau discriminator to use.
-    pruning, lambda_selection
+    pruning, lambda_selection, knowledge
         As in :func:`rcd`.
 
     Returns
@@ -374,4 +408,4 @@ def rcd_exact(
     -----
     ``p - 1`` passes over the data, where :func:`rcd` makes one.
     """
-    return _exact_from_blocks([x], order, pruning, lambda_selection)
+    return _exact_from_blocks([x], order, pruning, lambda_selection, knowledge)

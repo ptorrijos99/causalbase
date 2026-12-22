@@ -11,18 +11,19 @@ import numpy as np
 from causalbase._base import Estimator, named_adjacency
 from causalbase._validation import check_n_jobs, check_positive
 from causalbase.data import ContinuousDataset, DiscreteDataset, as_continuous, as_discrete
+from causalbase.data._kind import read_categories, read_numbers
 from causalbase.graph import DAG, PDAG
+from causalbase.knowledge import check_knowledge, constraints_of
 from causalbase.scores import CONTINUOUS_SCORES, PRIORS, SCORE_NAMES, make_score
 from causalbase.scores.likelihood import log_likelihood
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import numpy.typing as npt
     import pandas as pd
     from typing_extensions import Self
 
     from causalbase.data.dataset import DiscreteLike
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore, Prior, ScoreName
     from causalbase.search._result import SearchResult
 
@@ -63,7 +64,8 @@ RESULT_ATTRIBUTES = """\
     dag_ : DAG
         The learned network.
     cpdag_ : PDAG
-        Its Markov equivalence class.
+        Its Markov equivalence class, or the part of it that agrees with
+        `knowledge`.
     score_ : float
         The score of `dag_` under `criterion`, with the structure prior chosen
         (with ``prior="tetrad"``, the value Tetrad reports).
@@ -78,11 +80,11 @@ RESULT_ATTRIBUTES = """\
 """The numpydoc entries of the results every estimator keeps after ``fit``."""
 
 
-def initial_order(score: FamilyScore, init: Init) -> list[int]:
+def initial_order(score: FamilyScore, init: Init, knowledge: Constraints | None) -> list[int]:
     """Return a topological order of the network that `init` learns on `score`."""
     from causalbase.order.polished import ges_order
 
-    return ges_order(score, init)
+    return ges_order(score, init, knowledge)
 
 
 class ScoreEstimator(Estimator):
@@ -102,6 +104,7 @@ class ScoreEstimator(Estimator):
     penalty_discount: float
     alpha_w: float | None
     n_jobs: int
+    knowledge: Knowledge | None
 
     def _check(self) -> None:
         """Raise ValueError if a hyperparameter is out of range."""
@@ -125,6 +128,7 @@ class ScoreEstimator(Estimator):
         if self.alpha_w is not None:
             check_positive("alpha_w", self.alpha_w)
         check_n_jobs(self.n_jobs)
+        check_knowledge(self.knowledge)
         random_state = getattr(self, "random_state", None)
         if random_state is not None and (
             isinstance(random_state, bool) or not isinstance(random_state, Integral)
@@ -132,20 +136,21 @@ class ScoreEstimator(Estimator):
             raise ValueError(f"random_state must be an integer or None, got {random_state!r}")
 
     def _search(
-        self, score: FamilyScore, initial_graph: DAG | None, names: Sequence[str]
+        self, score: FamilyScore, initial_graph: DAG | None, knowledge: Constraints | None
     ) -> SearchResult:
-        """Run the search on `score`, from `initial_graph` if given, and return what it found.
-
-        `names` are the variables', for hyperparameters that name them.
-        """
+        """Run the search on `score`, from `initial_graph` if given, and return what it found."""
         raise NotImplementedError
+
+    def _knowledge(self) -> Knowledge | None:
+        """Return what the hyperparameters say of the graph."""
+        return self.knowledge
 
     def _encode(
         self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike
     ) -> DiscreteDataset | ContinuousDataset:
         if self.criterion in CONTINUOUS_SCORES:
-            return as_continuous(X)  # type: ignore[arg-type]
-        return as_discrete(X)  # type: ignore[arg-type]
+            return read_numbers(X)
+        return read_categories(X)
 
     def fit(
         self,
@@ -180,6 +185,7 @@ class ScoreEstimator(Estimator):
         ------
         ValueError
             If `X` has no rows, `initial_graph` has another number of nodes,
+            no graph agrees with `knowledge` or it names an unknown variable,
             or a hyperparameter is out of range (including ``prior="tetrad"``
             with a criterion other than ``"bdeu"``).
         """
@@ -194,6 +200,7 @@ class ScoreEstimator(Estimator):
                     f"initial_graph has {initial_graph.num_nodes} nodes, expected {data.n_vars}"
                 )
             start = initial_graph if isinstance(initial_graph, DAG) else initial_graph.to_dag()
+        known = constraints_of(self._knowledge(), data.n_vars, data.names)
         score = make_score(
             self.criterion,
             data,
@@ -204,7 +211,7 @@ class ScoreEstimator(Estimator):
             alpha_w=self.alpha_w,
             n_jobs=self.n_jobs,
         )
-        result = self._search(score, start, data.names)
+        result = self._search(score, start, known)
         self.dag_ = result.dag
         self.cpdag_ = result.cpdag
         self.score_ = score.score_dag(result.dag)

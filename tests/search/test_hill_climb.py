@@ -170,10 +170,6 @@ def test_time_limit_stops_the_restarts(alarm):
     assert np.isfinite(res.score)
 
 
-@pytest.mark.skipif(
-    not __import__("causalbase.scores._compiled", fromlist=["HAVE_NUMBA"]).HAVE_NUMBA,
-    reason="needs numba",
-)
 def test_the_compiled_move_choice_equals_the_numpy_one(alarm):
     import random
 

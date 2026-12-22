@@ -27,12 +27,16 @@ import math
 import numpy as np
 from numba import njit, prange
 
+from causalbase._numba import helper
+
 __all__ = [
     "chi2_sf",
     "discrete_level",
+    "discrete_level_parallel",
     "discrete_pair",
     "discrete_statistic",
     "fisher_level",
+    "fisher_level_parallel",
     "fisher_pair",
     "fisher_statistic",
 ]
@@ -129,15 +133,18 @@ def _skipped(cond: np.ndarray, skip: np.ndarray) -> bool:
 
 @njit(cache=True, nogil=True)
 def _candidates(nbr: np.ndarray, deg: np.ndarray, x: int, y: int) -> np.ndarray:
-    """Return the neighbours of `x` but `y`, in the order of ``nbr[x]``."""
-    cand = np.empty(max(deg[x] - 1, 0), np.int64)
+    """Return the neighbours of `x` but `y`, in the order of ``nbr[x]``.
+
+    Under knowledge `y` need not be one, if it cannot be a parent of `x`.
+    """
+    cand = np.empty(deg[x], np.int64)
     j = 0
     for i in range(deg[x]):
         v = nbr[x, i]
         if v != y:
             cand[j] = v
             j += 1
-    return cand
+    return cand[:j]
 
 
 # ---------------------------------------------------------------- Fisher's z
@@ -290,7 +297,36 @@ def fisher_pair(
             return found, n_tests
 
 
-@njit(cache=True, nogil=True, parallel=True)
+@helper
+def _fisher_pairs(
+    R: np.ndarray,
+    n_rows: int,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+    start: int,
+    stop: int,
+) -> None:
+    """Run :func:`fisher_level` for the pairs from `start` to `stop`."""
+    nothing = np.zeros(0, np.bool_)
+    for t in range(start, stop):
+        x, y = xs[t], ys[t]
+        cand = _candidates(nbr, deg, x, y)
+        skip = adj[y] if x > y else nothing
+        f, k = fisher_pair(R, n_rows, x, y, cand, depth, alpha, used[t], first[t], skip)
+        found[t] = f
+        n_tests[t] = k
+
+
+@njit(cache=True, nogil=True)
 def fisher_level(
     R: np.ndarray,
     n_rows: int,
@@ -313,14 +349,32 @@ def fisher_level(
     adjacency of the level, from which the upper end of a pair skips the
     subsets the lower end tests.
     """
-    nothing = np.zeros(0, np.bool_)
+    _fisher_pairs(
+        R, n_rows, adj, nbr, deg, xs, ys, depth, alpha, found, first, used, n_tests, 0, xs.shape[0]
+    )
+
+
+@njit(cache=True, nogil=True, parallel=True)
+def fisher_level_parallel(
+    R: np.ndarray,
+    n_rows: int,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+) -> None:
+    """Do as :func:`fisher_level`, over as many threads as numba is set to."""
     for t in prange(xs.shape[0]):
-        x, y = xs[t], ys[t]
-        cand = _candidates(nbr, deg, x, y)
-        skip = adj[y] if x > y else nothing
-        f, k = fisher_pair(R, n_rows, x, y, cand, depth, alpha, used[t], first[t], skip)
-        found[t] = f
-        n_tests[t] = k
+        _fisher_pairs(
+            R, n_rows, adj, nbr, deg, xs, ys, depth, alpha, found, first, used, n_tests, t, t + 1
+        )
 
 
 # ------------------------------------------------- chi-square and the G-test
@@ -660,7 +714,39 @@ def discrete_pair(
             return found, n_tests
 
 
-@njit(cache=True, nogil=True, parallel=True)
+@helper
+def _discrete_pairs(
+    data: np.ndarray,
+    card: np.ndarray,
+    g_square: bool,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+    start: int,
+    stop: int,
+) -> None:
+    """Run :func:`discrete_level` for the pairs from `start` to `stop`."""
+    nothing = np.zeros(0, np.bool_)
+    for t in range(start, stop):
+        x, y = xs[t], ys[t]
+        cand = _candidates(nbr, deg, x, y)
+        skip = adj[y] if x > y else nothing
+        f, k = discrete_pair(
+            data, card, x, y, cand, depth, alpha, g_square, used[t], first[t], skip
+        )
+        found[t] = f
+        n_tests[t] = k
+
+
+@njit(cache=True, nogil=True)
 def discrete_level(
     data: np.ndarray,
     card: np.ndarray,
@@ -678,13 +764,60 @@ def discrete_level(
     n_tests: np.ndarray,
 ) -> None:
     """Run :func:`discrete_pair` for every pair ``(xs[t], ys[t])``, as :func:`fisher_level` does."""
-    nothing = np.zeros(0, np.bool_)
+    _discrete_pairs(
+        data,
+        card,
+        g_square,
+        adj,
+        nbr,
+        deg,
+        xs,
+        ys,
+        depth,
+        alpha,
+        found,
+        first,
+        used,
+        n_tests,
+        0,
+        xs.shape[0],
+    )
+
+
+@njit(cache=True, nogil=True, parallel=True)
+def discrete_level_parallel(
+    data: np.ndarray,
+    card: np.ndarray,
+    g_square: bool,
+    adj: np.ndarray,
+    nbr: np.ndarray,
+    deg: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    depth: int,
+    alpha: float,
+    found: np.ndarray,
+    first: np.ndarray,
+    used: np.ndarray,
+    n_tests: np.ndarray,
+) -> None:
+    """Do as :func:`discrete_level`, over as many threads as numba is set to."""
     for t in prange(xs.shape[0]):
-        x, y = xs[t], ys[t]
-        cand = _candidates(nbr, deg, x, y)
-        skip = adj[y] if x > y else nothing
-        f, k = discrete_pair(
-            data, card, x, y, cand, depth, alpha, g_square, used[t], first[t], skip
+        _discrete_pairs(
+            data,
+            card,
+            g_square,
+            adj,
+            nbr,
+            deg,
+            xs,
+            ys,
+            depth,
+            alpha,
+            found,
+            first,
+            used,
+            n_tests,
+            t,
+            t + 1,
         )
-        found[t] = f
-        n_tests[t] = k

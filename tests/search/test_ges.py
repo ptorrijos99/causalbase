@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from itertools import combinations
 
+import _reference_operators as ops  # next to this file
 import numpy as np
 import pandas as pd
 import pytest
@@ -17,7 +18,7 @@ from causalbase.graph.cpdag import dag_to_cpdag
 from causalbase.metrics import shd
 from causalbase.scores import BDeuScore, FamilyScore, make_score
 from causalbase.search import Knowledge, ges, xges
-from causalbase.search import _operators as ops
+from causalbase.search._engine import Climb
 
 # The score GES reaches on each bundled sample, and the SHD of what it learns. A
 # change in a score means GES now stops at another local optimum; a change in an
@@ -432,21 +433,22 @@ def test_the_searches_stop_with_a_score_that_is_not_score_equivalent(
 
 def test_the_cycle_check_runs_only_for_scores_that_are_not_score_equivalent(monkeypatch) -> None:
     """BDeu, BIC and the Gaussian scores give the same score to every DAG of a class, so the
-    searches skip the check (and its hashing); BDs and scores the library does not know keep it."""
+    searches skip the check; BDs and scores the library does not know keep it."""
     data = load_asia().data
-    hashed = []
+    compared = []
+    key = Climb.key
 
-    def counting_hash(self):
-        hashed.append(1)
-        return id(self)
+    def counting_key(self):
+        compared.append(1)
+        return key(self)
 
-    monkeypatch.setattr(PDAG, "__hash__", counting_hash)
+    monkeypatch.setattr(Climb, "key", counting_key)
     for score in (BDeuScore(data), make_score("bic", data)):
         assert score.score_equivalent
         ges(score)
-        xges(score)
-    assert not hashed
+        xges(score, extended=False)
+    assert not compared
     bds = BDeuScore(data, sparse=True)
     assert not bds.score_equivalent
     xges(bds)
-    assert hashed
+    assert compared

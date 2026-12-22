@@ -8,7 +8,6 @@ import pytest
 from _samples import load_cell
 from causalbase.graph import DAG
 from causalbase.scores import BDeuScore, make_score
-from causalbase.scores._compiled import CompiledBDeu
 from causalbase.scores._tetrad import TetradBDeuReference
 from causalbase.search import ges, xges
 
@@ -50,7 +49,7 @@ def test_tetrad_bdeu_reference_is_the_ipmu_score(structure_prior):
 def test_values_are_the_compiled_engines_bit_for_bit(expected_parents):
     ds, true = load_cell("alarm", 0)
     score = BDeuScore(ds, ess=2.0, expected_parents=expected_parents, prior="tetrad")
-    engine = CompiledBDeu(ds, 2.0, expected_parents, prior="tetrad")
+    engine = BDeuScore(ds, ess=2.0, expected_parents=expected_parents, prior="tetrad")._engine()
     assert isinstance(score, BDeuScore)
     assert score.prior == "tetrad" and score.ess == 2.0
     assert score.expected_parents == expected_parents

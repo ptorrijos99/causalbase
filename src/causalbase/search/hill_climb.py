@@ -36,56 +36,59 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from numba import njit
 
 from causalbase._validation import check_count, check_time_limit, resolve_seed
 from causalbase.graph import DAG
-from causalbase.scores._compiled import HAVE_NUMBA, engine_of
+from causalbase.knowledge import constraints_on
+from causalbase.scores._compiled import engine_of
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore
 
 __all__ = ["hill_climbing"]
 
 TOL = 1e-9
 
-if HAVE_NUMBA:
-    from numba import njit
 
-    @njit(cache=True)
-    def _best_moves(
-        D: np.ndarray, adj: np.ndarray, desc: np.ndarray, mask_t: np.ndarray, mask_r: np.ndarray
-    ) -> tuple[int, float, int, float]:  # pragma: no cover - compiled
-        """Find the best valid toggle and best valid reversal in one pass, smallest number on ties.
+@njit(cache=True)
+def _best_moves(
+    D: np.ndarray, adj: np.ndarray, desc: np.ndarray, mask_t: np.ndarray, mask_r: np.ndarray
+) -> tuple[int, float, int, float]:
+    """Find the best valid toggle and best valid reversal in one pass, smallest number on ties.
 
-        A toggle of ``u -> v`` is valid when it deletes an arc or ``v`` does not reach ``u``; a
-        reversal of the arc ``u -> v`` when no other child of ``u`` reaches ``v``, checked only for
-        reversals that beat the best so far. Masked moves (tabu) are skipped.
-        """
-        n = D.shape[0]
-        bt, kt, br, kr = -np.inf, -1, -np.inf, -1
-        for u in range(n):
-            for v in range(n):
-                if u == v:
-                    continue
-                g = D[u, v]
-                if g > bt and not mask_t[u, v] and (adj[u, v] or not desc[v, u]):
-                    bt, kt = g, u * n + v
-                if adj[u, v] and not mask_r[u, v]:
-                    g = D[u, v] + D[v, u]
-                    if g > br:
-                        ok = True
-                        for c in range(n):
-                            if c != v and adj[u, c] and desc[c, v]:
-                                ok = False
-                                break
-                        if ok:
-                            br, kr = g, u * n + v
-        return kt, bt, kr, br
+    A toggle of ``u -> v`` is valid when it deletes an arc or ``v`` does not reach ``u``; a
+    reversal of the arc ``u -> v`` when no other child of ``u`` reaches ``v``, checked only for
+    reversals that beat the best so far. Masked moves (tabu) are skipped.
+    """
+    n = D.shape[0]
+    bt, kt, br, kr = -np.inf, -1, -np.inf, -1
+    for u in range(n):
+        for v in range(n):
+            if u == v:
+                continue
+            g = D[u, v]
+            if g > bt and not mask_t[u, v] and (adj[u, v] or not desc[v, u]):
+                bt, kt = g, u * n + v
+            if adj[u, v] and not mask_r[u, v]:
+                g = D[u, v] + D[v, u]
+                if g > br:
+                    ok = True
+                    for c in range(n):
+                        if c != v and adj[u, c] and desc[c, v]:
+                            ok = False
+                            break
+                    if ok:
+                        br, kr = g, u * n + v
+    return kt, bt, kr, br
 
 
 class _State:
-    def __init__(self, fast: Any, n: int, parents: list[set[int]]) -> None:
+    def __init__(
+        self, fast: Any, n: int, parents: list[set[int]], constraints: Constraints | None = None
+    ) -> None:
         self.fast, self.n = fast, n
         self.parents = parents
         self.children: list[set[int]] = [set() for _ in range(n)]
@@ -97,7 +100,13 @@ class _State:
             self.adj[list(ps), v] = True
         self.desc = np.zeros((n, n), dtype=bool)  # desc[x, y]: a directed path x ~> y exists
         self.recompute_desc()
-        self._no_mask = np.zeros((n, n), dtype=bool)
+        # The toggles and the reversals that the knowledge rules out. What must be there
+        # is there from the start, so its toggle would remove it.
+        self.barred_t = np.zeros((n, n), dtype=bool)
+        self.barred_r = np.zeros((n, n), dtype=bool)
+        if constraints is not None:
+            self.barred_t = ~constraints.may | constraints.must | constraints.must.T
+            self.barred_r = np.ascontiguousarray(~constraints.may.T)
         self.fam = np.zeros(n)
         self.D = np.full((n, n), -math.inf)
         self._cache: list[dict[frozenset[int], float]] = [{} for _ in range(n)]
@@ -215,9 +224,7 @@ class _State:
             desc.copy(),
         )
 
-    def pick(
-        self, tabu_set: set[int] | None, kernel: bool = HAVE_NUMBA
-    ) -> tuple[int, int, bool] | None:
+    def pick(self, tabu_set: set[int] | None, kernel: bool = True) -> tuple[int, int, bool] | None:
         """Return the best valid move not leading to a tabu DAG.
 
         With ``tabu_set`` None, only improving moves are considered.
@@ -225,8 +232,8 @@ class _State:
         if not kernel:
             return self._pick_numpy(tabu_set)
         n = self.n
-        mask_t = np.zeros((n, n), dtype=bool) if tabu_set is not None else self._no_mask
-        mask_r = np.zeros((n, n), dtype=bool) if tabu_set is not None else self._no_mask
+        mask_t = self.barred_t if tabu_set is None else self.barred_t.copy()
+        mask_r = self.barred_r if tabu_set is None else self.barred_r.copy()
         while True:
             kt, gt, kr, gr = _best_moves(self.D, self.adj, self.desc, mask_t, mask_r)
             k, g, rev = (kt, gt, False) if gt >= gr else (kr, gr, True)
@@ -238,8 +245,8 @@ class _State:
             (mask_r if rev else mask_t)[u, v] = True
 
     def _pick_numpy(self, tabu_set: set[int] | None) -> tuple[int, int, bool] | None:
-        D = self.D
-        R = np.where(self.adj, D + D.T, -math.inf)
+        D = np.where(self.barred_t, -math.inf, self.D)
+        R = np.where(self.adj & ~self.barred_r, self.D + self.D.T, -math.inf)
         # Additions that would close a cycle (v already reaches u) are dropped at once;
         # deletions stay.
         Dm, Rm, masked = np.where(~self.adj & self.desc.T, -math.inf, D), R, True
@@ -274,6 +281,7 @@ class _State:
                         u != v
                         and not self.adj[u, v]
                         and not self.adj[v, u]
+                        and not self.barred_t[u, v]
                         and self.valid(u, v, False)
                     ):
                         self.apply(u, v, False)
@@ -284,9 +292,11 @@ class _State:
                     continue
                 u, v = divmod(int(arcs[rng.randrange(arcs.size)]), n)
                 if kind == 1:
+                    if self.barred_t[u, v]:
+                        continue
                     self.apply(u, v, False)  # toggling an existing arc deletes it
                     break
-                if self.valid(u, v, True):
+                if not self.barred_r[u, v] and self.valid(u, v, True):
                     self.apply(u, v, True)
                     break
 
@@ -301,6 +311,7 @@ def hill_climbing(
     perturbation: int = 1,
     time_limit: float | None = None,
     random_state: int | None = None,
+    knowledge: Knowledge | Constraints | None = None,
 ) -> SearchResult:
     """Run hill climbing, or tabu search, over DAGs.
 
@@ -330,6 +341,9 @@ def hill_climbing(
         Wall-clock budget in seconds for the whole run.
     random_state : int or None, default=None
         Seeds the perturbations; None draws a fresh seed.
+    knowledge : Knowledge, optional
+        What is known of the graph: the moves that contradict it are never made,
+        and the climb starts from `initial_graph` with it imposed.
 
     Returns
     -------
@@ -372,10 +386,11 @@ def hill_climbing(
     t0 = time.perf_counter()
     deadline = None if time_limit is None else t0 + time_limit
     rng = random.Random(seed)
-    parents = [
-        set(initial_graph.parents(v)) if initial_graph is not None else set() for v in range(n)
-    ]
-    st = _State(engine_of(score), n, parents)
+    constraints = constraints_on(knowledge, score)
+    start = DAG(n) if initial_graph is None else initial_graph
+    if constraints is not None:
+        start = constraints.impose(start)
+    st = _State(engine_of(score), n, [set(start.parents(v)) for v in range(n)], constraints)
     best_score, best_snap = -math.inf, None
     moves, climbs = 0, 0
     trace: list[tuple[float, int, float]] = []
@@ -432,4 +447,4 @@ def hill_climbing(
         "time_first": time_first,
         "score_first": score_first,
     }
-    return SearchResult(dag, best_score, moves, trace, info)
+    return SearchResult(dag, best_score, moves, trace, info, constraints)

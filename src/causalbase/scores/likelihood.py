@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from causalbase.data import ContinuousDataset, DiscreteDataset
-from causalbase.scores._kernels import family_score
+from causalbase.scores._kernels import family_score, make_work
 from causalbase.scores.gaussian import _covariance
 
 if TYPE_CHECKING:
@@ -67,12 +67,13 @@ def _discrete(dag: DAG, train: DiscreteDataset, test: DiscreteDataset, ess: floa
     cards = train.cardinalities.astype(np.int64)
     both = np.asfortranarray(np.vstack([train.values, test.values]))
     alone = np.asfortranarray(train.values)
-    scratch = np.empty(max(4 * both.shape[0], 64), dtype=np.int64)
+    works = [make_work(len(rows), cards) for rows in (both, alone)]
+    none = np.zeros((0, 1), np.uint64), np.zeros(0, np.int64)  # no bitsets: few families
     total = 0.0
     for v in range(dag.num_nodes):
         parents = np.array(sorted(dag.parents(v)), dtype=np.int64)
-        total += family_score(both, cards, v, parents, ess, scratch)
-        total -= family_score(alone, cards, v, parents, ess, scratch)
+        total += family_score(both, cards, v, parents, ess, *none, works[0])
+        total -= family_score(alone, cards, v, parents, ess, *none, works[1])
     return float(total)
 
 

@@ -13,12 +13,14 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
+from causalbase._numba import helper
+
 __all__ = [
     "complete_marks",
     "consistent_extension",
     "cpdag_of_dag",
+    "extends_within",
     "link",
-    "semidirected_reach_lists",
     "unlink",
 ]
 
@@ -41,17 +43,26 @@ def _neighbour_lists(adj: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     for x in range(n):
         indptr[x + 1] += indptr[x]
     nbr = np.empty(indptr[n], dtype=np.int64)
-    fill = indptr[:-1].copy()
+    loose = np.empty(indptr[n], dtype=np.int64)
+    fill = np.empty(n, dtype=np.int64)
+    for x in range(n):
+        fill[x] = indptr[x]
     for x in range(n):
         row = adj[x]
         for y in range(n):
             if row[y] and (x < y or not adj[y, x]):
-                nbr[fill[x]] = y
+                loose[fill[x]] = y
                 fill[x] += 1
-                nbr[fill[y]] = x
+                loose[fill[y]] = x
                 fill[y] += 1
+    # Handing each node to its neighbours, in index order, sorts every list.
     for x in range(n):
-        nbr[indptr[x] : indptr[x + 1]].sort()
+        fill[x] = indptr[x]
+    for x in range(n):
+        for a in range(indptr[x], indptr[x + 1]):
+            y = loose[a]
+            nbr[fill[y]] = x
+            fill[y] += 1
     return indptr, nbr
 
 
@@ -126,8 +137,11 @@ def cpdag_of_dag(dag: np.ndarray) -> np.ndarray:
         cptr[v + 1] += cptr[v]
     pa = np.empty(pptr[n], dtype=np.int64)
     ch = np.empty(cptr[n], dtype=np.int64)
-    pfill = pptr[:-1].copy()
-    cfill = cptr[:-1].copy()
+    pfill = np.empty(n, dtype=np.int64)
+    cfill = np.empty(n, dtype=np.int64)
+    for v in range(n):
+        pfill[v] = pptr[v]
+        cfill[v] = cptr[v]
     for u in range(n):
         for v in range(n):
             if dag[u, v]:
@@ -155,25 +169,23 @@ def cpdag_of_dag(dag: np.ndarray) -> np.ndarray:
             if indegree[v] == 0:
                 order[tail] = v
                 tail += 1
-    position = np.empty(n, dtype=np.int64)
-    for i in range(n):
-        position[order[i]] = i
+    # The parents of each node, latest in the order first: the order edges are labelled in.
+    ranked = np.empty(pptr[n], dtype=np.int64)
+    for v in range(n):
+        pfill[v] = pptr[v]
+    for i in range(tail - 1, -1, -1):
+        u = order[i]
+        for c in range(cptr[u], cptr[u + 1]):
+            ranked[pfill[ch[c]]] = u
+            pfill[ch[c]] += 1
 
     # 0 unlabelled, 1 compelled, 2 reversible
     label = np.zeros((n, n), dtype=np.int8)
-    ranked = np.empty(n, dtype=np.int64)
-    for y in order:
+    for i in range(tail):
+        y = order[i]
         lo, hi = pptr[y], pptr[y + 1]
-        # Parents of y, latest in the order first: the order edges are labelled in.
-        k = hi - lo
-        for i in range(k):
-            ranked[i] = pa[lo + i]
-        keys = np.empty(k, dtype=np.int64)
-        for i in range(k):
-            keys[i] = -position[ranked[i]]
-        idx = np.argsort(keys)
-        for e in range(k):
-            x = ranked[idx[e]]
+        for e in range(lo, hi):
+            x = ranked[e]
             if label[x, y] != 0:
                 continue
             settled = False
@@ -232,53 +244,17 @@ def unlink(nbr: np.ndarray, deg: np.ndarray, u: int, v: int) -> None:
                 break
 
 
-@njit(cache=True)
-def semidirected_reach_lists(
-    adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray, source: int, avoid: np.ndarray
-) -> np.ndarray:
-    """Return which nodes a semi-directed path from `source` reaches in the PDAG `adj`.
+@helper
+def _remove_sinks(
+    adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray, rank: np.ndarray, by_rank: np.ndarray
+) -> bool:
+    """Return whether the PDAG `adj` has a consistent extension (Dor & Tarsi, 1992).
 
-    Nodes listed in `avoid` are reached but not passed through.
+    `rank` gets the position of each node in the order the sinks are removed, and
+    `by_rank` the node at each position. An edge of the extension points from the
+    endpoint removed later.
     """
     n = adj.shape[0]
-    blocked = np.zeros(n, dtype=np.bool_)
-    for v in avoid:
-        blocked[v] = True
-    reached = np.zeros(n, dtype=np.bool_)
-    stack = np.empty(n, dtype=np.int64)
-    stack[0] = source
-    top = 1
-    reached[source] = True
-    while top > 0:
-        top -= 1
-        v = stack[top]
-        for k in range(deg[v]):
-            w = nbr[v, k]
-            if adj[v, w] and not reached[w]:
-                reached[w] = True
-                if not blocked[w]:
-                    stack[top] = w
-                    top += 1
-    return reached
-
-
-@njit(cache=True)
-def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[np.ndarray, bool]:
-    """Turn the PDAG `adj` into the CPDAG of the class it extends to, in place.
-
-    Returns the pairs ``(u, v)``, ``u < v``, whose marks changed, in increasing
-    order, and whether `adj` has a consistent extension; without one `adj` is
-    left as it was. Only marks change, so `nbr` and `deg` stay valid.
-
-    A consistent extension is found by removing sinks (Dor & Tarsi, 1992) and
-    its edges are labelled compelled or reversible (Chickering, 1995). An edge
-    of the extension points from the endpoint removed later, so the extension
-    is never stored: the removal order alone gives its parents and a
-    topological order. The CPDAG does not depend on which extension is used.
-    """
-    n = adj.shape[0]
-    cap = nbr.shape[1]
-
     # Outgoing directed edges of each node, kept up to date as sinks go.
     out = np.zeros(n, dtype=np.int64)
     for x in range(n):
@@ -290,8 +266,6 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
     # neighbour is removed: nothing else changes whether it is a sink.
     removed = np.zeros(n, dtype=np.bool_)
     queued = np.ones(n, dtype=np.bool_)
-    rank = np.empty(n, dtype=np.int64)  # position in the removal order
-    by_rank = np.empty(n, dtype=np.int64)
     stack = np.empty(n, dtype=np.int64)
     for x in range(n):
         stack[x] = n - 1 - x
@@ -331,7 +305,73 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
                 queued[y] = True
                 stack[top] = y
                 top += 1
-    if n_removed < n:
+    return n_removed == n
+
+
+@njit(cache=True, nogil=True)
+def extends_within(
+    adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray, may: np.ndarray, marks: np.ndarray
+) -> bool:
+    """Return whether the PDAG `adj` has a consistent extension with the arcs of `may` only.
+
+    The lowest bit of ``may[u, v]`` allows ``u -> v``. `marks` is a work matrix of
+    zeros, which it is again on return.
+    """
+    n = adj.shape[0]
+    ok = True
+    for x in range(n):
+        for a in range(deg[x]):
+            y = nbr[x, a]
+            marks[x, y] = adj[x, y] & may[x, y]
+    for v in range(n):
+        for a in range(deg[v]):
+            u = nbr[v, a]
+            if marks[v, u]:
+                continue
+            if not marks[u, v]:
+                ok = False
+            elif adj[v, u]:
+                # An edge without direction that can only be u -> v: another arc into
+                # v from a node apart from u would make a collider `adj` lacks.
+                for b in range(deg[v]):
+                    w = nbr[v, b]
+                    if w != u and not marks[v, w] and not (adj[u, w] or adj[w, u]):
+                        ok = False
+                        break
+            if not ok:
+                break
+        if not ok:
+            break
+    if ok:
+        rank = np.empty(n, dtype=np.int64)
+        by_rank = np.empty(n, dtype=np.int64)
+        ok = _remove_sinks(marks, nbr, deg, rank, by_rank)
+    for x in range(n):
+        for a in range(deg[x]):
+            marks[x, nbr[x, a]] = 0
+    return ok
+
+
+@njit(cache=True)
+def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Turn the PDAG `adj` into the CPDAG of the class it extends to, in place.
+
+    Returns the pairs ``(u, v)``, ``u < v``, whose marks changed, in no order,
+    and whether `adj` has a consistent extension; without one `adj` is left as
+    it was. Only marks change, so `nbr` and `deg` stay valid.
+
+    A consistent extension is found by removing sinks (Dor & Tarsi, 1992) and
+    its edges are labelled compelled or reversible (Chickering, 1995). An edge
+    of the extension points from the endpoint removed later, so the extension
+    is never stored: the removal order alone gives its parents and a
+    topological order. The CPDAG does not depend on which extension is used.
+    """
+    n = adj.shape[0]
+    cap = nbr.shape[1]
+
+    rank = np.empty(n, dtype=np.int64)  # position in the removal order
+    by_rank = np.empty(n, dtype=np.int64)
+    if not _remove_sinks(adj, nbr, deg, rank, by_rank):
         return np.empty((0, 2), dtype=np.int64), False
 
     # label[y, a] is the label of the edge nbr[y, a] -> y of the extension:
@@ -393,7 +433,7 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
             x = nbr[y, a]
             if rank[x] > rank[y] and (not adj[x, y] or (adj[y, x] != 0) != (label[y, a] == 2)):
                 count += 1
-    codes = np.empty(count, dtype=np.int64)
+    pairs = np.empty((count, 2), dtype=np.int64)
     count = 0
     for y in range(n):
         for a in range(deg[y]):
@@ -401,11 +441,6 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
             if rank[x] > rank[y] and (not adj[x, y] or (adj[y, x] != 0) != (label[y, a] == 2)):
                 adj[x, y] = 1
                 adj[y, x] = 1 if label[y, a] == 2 else 0
-                codes[count] = min(x, y) * n + max(x, y)
+                pairs[count, 0], pairs[count, 1] = min(x, y), max(x, y)
                 count += 1
-    codes.sort()
-    pairs = np.empty((count, 2), dtype=np.int64)
-    for i in range(count):
-        pairs[i, 0] = codes[i] // n
-        pairs[i, 1] = codes[i] % n
     return pairs, True

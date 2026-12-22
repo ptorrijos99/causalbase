@@ -2,16 +2,17 @@ import numpy as np
 import pytest
 
 from _samples import load_cell
+from causalbase.data import as_continuous, as_discrete
 from causalbase.order import OrderScorer
 from causalbase.order.insertion import InsertionSearch
-from causalbase.scores import BDeuScore
-from causalbase.scores._compiled import CompiledBDeu
+from causalbase.scores import BDeuScore, make_score
 
 
-def _with_kernel(data, kernel):
-    """BDeuScore(prior="tetrad") whose compiled engine counts with `kernel`."""
+def _tetrad(data, bitsets=True):
+    """BDeuScore(prior="tetrad"), counting row by row without `bitsets`."""
     score = BDeuScore(data, prior="tetrad")
-    score._compiled = CompiledBDeu(data, prior="tetrad", kernel=kernel)
+    if not bitsets:
+        score._bits = np.zeros((0, 1), np.uint64)
     return score
 
 
@@ -251,10 +252,46 @@ def test_search_does_not_depend_on_the_kernel_or_on_the_caches(alarm, restarts):
     start = [int(v) for v in np.random.default_rng(3).permutation(alarm.n_vars)]
 
     def go(**kw):
-        sc = OrderScorer(_with_kernel(alarm, kw.pop("kernel", "cells")), n_restarts=restarts, **kw)
+        sc = OrderScorer(_tetrad(alarm, kw.pop("bitsets", True)), n_restarts=restarts, **kw)
         return InsertionSearch(sc).run(start, np.random.default_rng(4), max_passes=2)
 
     expected = go()
-    assert go(kernel="legacy") == expected
+    assert go(bitsets=False) == expected
     assert go(memo_slots=1, exact_cap=0) == expected
     assert go(incremental=False) == expected
+
+
+@pytest.mark.parametrize("restarts", [0, 2])
+@pytest.mark.parametrize("name", ["gaussian_bic", "bge", "bic", "bdeu"])
+def test_the_compiled_search_is_the_plain_one(name, restarts):
+    rng = np.random.default_rng(5)
+    for n_vars, rows in ((12, 300), (18, 500), (70, 200)):
+        x = rng.normal(size=(rows, n_vars))
+        for v in range(1, n_vars):
+            for u in rng.choice(v, min(v, 2), replace=False):
+                x[:, v] += rng.uniform(0.5, 1.5) * x[:, u]
+        if name in ("gaussian_bic", "bge"):
+            data = as_continuous(x)
+        else:
+            data = as_discrete(np.argsort(np.argsort(x, axis=0), axis=0) * 3 // rows)
+        score = make_score(name, data)
+        start = [int(v) for v in rng.permutation(n_vars)]
+        passes = 1 if n_vars > 60 else None
+        plain = InsertionSearch(OrderScorer(score, n_restarts=restarts))
+        order = plain._climb(list(start), np.random.default_rng(1), passes, None)
+        search = InsertionSearch(OrderScorer(score, n_restarts=restarts))
+        got, total = search.run(start, np.random.default_rng(1), passes)
+        expected = plain.scorer.score(order)
+        assert total == pytest.approx(expected.total, rel=1e-9)
+        assert got == order
+        assert search.parents == list(expected.parents)
+
+
+def test_the_compiled_search_makes_room_for_long_paths():
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=(1000, 30))
+    x[:, 0] = x[:, 1:].sum(axis=1) + rng.normal(size=1000)
+    search = InsertionSearch(OrderScorer(make_score("gaussian_bic", as_continuous(x))))
+    order, _ = search.run([*range(1, 30), 0], np.random.default_rng(0))
+    assert len(search.parents[0]) > 20
+    assert sorted(order) == list(range(30))

@@ -1,17 +1,33 @@
 """The compiled BDeu engine behind the order searches, hill climbing, FLOP and exact search."""
 
+import math
+from collections import Counter
+
 import numpy as np
 import pytest
 
 from _samples import load_cell
 from causalbase.scores import BDeuScore
-from causalbase.scores._compiled import CompiledBDeu
 from causalbase.scores._tetrad import TetradBDeuReference
 
 
 def _tetrad(ds, **kwargs):
     """The engine with Tetrad 7.6.5's structure prior."""
-    return CompiledBDeu(ds, prior="tetrad", **kwargs)
+    return BDeuScore(ds, prior="tetrad", **kwargs)._engine()
+
+
+def _definition(ds, node, parents, expected_parents):
+    """BDeu with Tetrad's prior and an equivalent sample size of 1, from its definition."""
+    r = ds.cardinalities[node]
+    a = 1.0 / math.prod(float(ds.cardinalities[p]) for p in parents)
+    rows = ds.values[:, [*parents, node]]
+    n_j = Counter(map(tuple, rows[:, :-1].tolist())).values()
+    n_jk = Counter(map(tuple, rows.tolist())).values()
+    terms = [math.lgamma(a) - math.lgamma(a + c) for c in n_j]
+    terms += [math.lgamma(a / r + c) - math.lgamma(a / r) for c in n_jk]
+    m, k = ds.n_rows - 1, len(parents)
+    p = expected_parents / m
+    return math.fsum(terms) + k * math.log(p) + (m - k) * math.log1p(-p)
 
 
 @pytest.mark.parametrize("net", ["alarm", "barley"])
@@ -84,30 +100,17 @@ def _random_batches(ds, seed, n, max_parents):
 
 @pytest.mark.parametrize("net", ["alarm", "barley"])
 def test_counting_paths_give_identical_scores(net):
-    # popcount over bitsets, one dense pass over the rows, and rows grouped by
-    # parent configuration must count the same cells, so the scores are equal bit for bit.
+    # By bitsets and row by row, into one dense table or configuration by configuration
+    # (barley has variables of up to 67 values), the same floats, those of the definition.
     ds, _ = load_cell(net, 0)
-    popcount = _tetrad(ds, popcount_cells=10**9)
-    dense = _tetrad(ds, popcount_cells=-1)
-    grouped = _tetrad(ds, popcount_cells=-1, dense_cells=0)
-    ref = TetradBDeuReference(ds)
+    bitsets, rows = _tetrad(ds), _tetrad(ds)
+    rows._score._bits = np.zeros((0, 1), np.uint64)
     for node, parents, cands in _random_batches(ds, 2, 30, 4):
-        a = popcount.local_scores_add(node, parents, cands)
-        b = dense.local_scores_add(node, parents, cands)
-        c = grouped.local_scores_add(node, parents, cands)
-        assert list(a) == list(b) == list(c)
-        expected = [ref.local_score(node, frozenset(parents) | {x}) for x in cands]
-        assert list(a) == pytest.approx(expected, rel=1e-10, abs=1e-8)
-
-
-def test_family_cache_budget_does_not_change_scores():
-    ds, _ = load_cell("alarm", 0)
-    roomy, starved = _tetrad(ds), _tetrad(ds, cache_bytes=0)
-    for node, parents, cands in _random_batches(ds, 3, 30, 3):
-        assert list(roomy.local_scores_add(node, parents, cands)) == list(
-            starved.local_scores_add(node, parents, cands)
-        )
-        assert roomy.local_score(node, parents) == starved.local_score(node, parents)
+        a = bitsets.local_scores_add(node, parents, cands)
+        assert list(a) == list(rows.local_scores_add(node, parents, cands))
+        assert bitsets.local_score(node, parents) == rows.local_score(node, parents)
+        expected = [_definition(ds, node, [*parents, x], 1.0) for x in cands]
+        assert list(a) == pytest.approx(expected, rel=1e-11)
 
 
 @pytest.mark.parametrize("net", ["alarm", "barley"])
@@ -137,66 +140,36 @@ def test_counts_every_family_it_scores():
     assert fast.n_families == 5
 
 
-@pytest.mark.parametrize("net", ["alarm", "barley"])
-def test_kernels_give_identical_scores(net):
-    # The cells kernel must return the floats of the kernel it replaced, whichever way it
-    # splits a cell: through bitsets, by walking the rows, into one table of counters or
-    # into four.
-    ds, _ = load_cell(net, 0)
-    legacy = _tetrad(ds, kernel="legacy")
-    variants = [
-        _tetrad(ds),
-        _tetrad(ds, popcount_cells=-1),
-        _tetrad(ds, popcount_cells=10**9),
-        _tetrad(ds, popcount_cells=-1, lanes_rows=1),
-        _tetrad(ds, popcount_cells=-1, lanes_rows=10**9),
-    ]
-    assert variants[0].kernel == "cells"
-    for node, parents, cands in _random_batches(ds, 4, 30, 4):
-        expected = list(legacy.local_scores_add(node, parents, cands))
-        for fast in variants:
-            assert list(fast.local_scores_add(node, parents, cands)) == expected
-        assert variants[0].local_score(node, parents) == legacy.local_score(node, parents)
-        # A family grouped already is scored through the batch path with a constant candidate.
-        assert variants[0].local_score(node, parents) == legacy.local_score(node, parents)
-
-
-def test_kernels_agree_on_few_rows_and_many_configurations():
+def test_few_rows_and_many_configurations():
     # Cells of one or two rows and configurations with fewer rows than the candidate has values.
     full, _ = load_cell("barley", 0)
     ds = full.subset(np.arange(300))
-    legacy, cells = _tetrad(ds, kernel="legacy"), _tetrad(ds)
+    engine = _tetrad(ds)
     for node, parents, cands in _random_batches(ds, 6, 40, 5):
-        assert list(cells.local_scores_add(node, parents, cands)) == list(
-            legacy.local_scores_add(node, parents, cands)
+        expected = [_definition(ds, node, [*parents, x], 1.0) for x in cands]
+        assert list(engine.local_scores_add(node, parents, cands)) == pytest.approx(
+            expected, rel=1e-11
         )
 
 
-def test_many_prior_values_do_not_change_the_scores():
-    # The lgamma table is direct-mapped: with two rows nearly every prior evicts another one.
+def test_terms_kept_for_other_priors_do_not_change_the_scores():
+    # The terms of only a few priors are kept, and nearly every family here needs new ones.
     ds, _ = load_cell("barley", 0)
-    roomy, tight = _tetrad(ds), _tetrad(ds, lgamma_rows=2)
+    engine = _tetrad(ds)
     for node, parents, cands in _random_batches(ds, 7, 30, 3):
-        assert list(tight.local_scores_add(node, parents, cands)) == list(
-            roomy.local_scores_add(node, parents, cands)
+        assert list(engine.local_scores_add(node, parents, cands)) == list(
+            _tetrad(ds).local_scores_add(node, parents, cands)
         )
-        assert tight.local_score(node, parents) == roomy.local_score(node, parents)
-
-
-def test_rejects_an_unknown_kernel():
-    ds, _ = load_cell("alarm", 0)
-    with pytest.raises(ValueError):
-        _tetrad(ds, kernel="dense")
 
 
 @pytest.mark.parametrize("net", ["alarm", "barley"])
 def test_bernoulli_prior_matches_bdeu_score(net):
     # The order searches score with the engine; on the Bernoulli prior it must give
-    # BDeuScore's values, which come from another kernel.
+    # BDeuScore's own values.
     ds, _ = load_cell(net, 0)
     for expected_parents in (1.0, None, 3.0):
-        engine = CompiledBDeu(ds, expected_parents=expected_parents, prior="bernoulli")
         score = BDeuScore(ds, expected_parents=expected_parents)
+        engine = score._engine()
         for node, parents, cands in _random_batches(ds, 8, 25, 4):
             assert engine.local_score(node, parents) == pytest.approx(
                 score.local_score(node, parents), rel=1e-10
@@ -212,16 +185,10 @@ def test_bernoulli_prior_matches_bdeu_score(net):
 
 def test_the_two_priors_differ_only_in_the_prior():
     ds, _ = load_cell("alarm", 0)
-    bernoulli = CompiledBDeu(ds, expected_parents=None, prior="bernoulli")
+    bernoulli = BDeuScore(ds, expected_parents=None)._engine()
     tetrad = _tetrad(ds, expected_parents=0.0)
     for node, parents, cands in _random_batches(ds, 9, 20, 3):
         assert bernoulli.local_score(node, parents) == tetrad.local_score(node, parents)
         assert list(bernoulli.local_scores_add(node, parents, cands)) == list(
             tetrad.local_scores_add(node, parents, cands)
         )
-
-
-def test_rejects_an_unknown_prior():
-    ds, _ = load_cell("asia", 0)
-    with pytest.raises(ValueError, match="prior"):
-        CompiledBDeu(ds, prior="uniform")

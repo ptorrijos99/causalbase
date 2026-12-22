@@ -20,6 +20,7 @@ SUBPACKAGES = [
     "causalbase.metrics",
     "causalbase.order",
     "causalbase.plot",
+    "causalbase.resampling",
     "causalbase.scores",
     "causalbase.search",
 ]

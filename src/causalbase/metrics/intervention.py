@@ -7,7 +7,9 @@ parents of ``x`` in the estimate while the data follow the true graph. One
 reversed edge can change many such claims and leave the SHD at one.
 
 The adjustment criterion it rests on is that of Shpitser, VanderWeele and Robins
-(2010), tested as d-separation with Koller and Friedman's ``Reachable``.
+(2010). It is not tested pair by pair: one walk over the graph from each `x`
+finds every `y` it fails for, as Henckel, Würtzen and Weichwald (2024) do for
+their adjustment identification distances.
 """
 
 from __future__ import annotations
@@ -15,134 +17,109 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from numba import njit
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import numpy.typing as npt
 
     from causalbase.graph.dag import DAG
 
 __all__ = ["sid"]
 
+UP, DOWN, CAUSAL = 0, 1, 2
+"""How a walk entered a node: from a child, from a parent, or from a parent and only
+along directed edges since it left `x`."""
 
-def _descendant_matrix(dag: DAG) -> npt.NDArray[np.bool_]:
-    """Return ``reach`` with ``reach[i, j]`` true iff `j` is a strict descendant of `i`.
 
-    One sweep in reverse topological order, adding each child's row to its
-    parent's.
+def _lists(adjacency: npt.NDArray[np.bool_]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """Return the marks of each row, one row after another, and where each row starts."""
+    rows, columns = np.nonzero(adjacency)
+    return columns.astype(np.int64), np.searchsorted(rows, np.arange(len(adjacency) + 1))
+
+
+@njit(cache=True, nogil=True)
+def _close(member: np.ndarray, to: np.ndarray, start: np.ndarray, stack: np.ndarray) -> None:
+    """Add to `member` whatever its nodes lead to by the lists `to`."""
+    top = 0
+    for v in range(member.shape[0]):
+        if member[v]:
+            stack[top] = v
+            top += 1
+    while top > 0:
+        top -= 1
+        v = stack[top]
+        for i in range(start[v], start[v + 1]):
+            if not member[to[i]]:
+                member[to[i]] = True
+                stack[top] = to[i]
+                top += 1
+
+
+@njit(cache=True, nogil=True)
+def _count_wrong(
+    parents: np.ndarray, p_start: np.ndarray, children: np.ndarray, c_start: np.ndarray,
+    est: np.ndarray, est_start: np.ndarray,
+) -> int:  # fmt: skip
+    """Count the pairs of :func:`sid`.
+
+    Adjusting for Z, the parents of `x` in the estimate, fails for a `y` outside
+    Z in two cases. One is a member of Z that descends from a node on a directed
+    path from `x` to `y`: then `y` descends from a descendant of `x` that is an
+    ancestor of Z, or in Z. The other is a path from `x` to `y` that is not
+    directed and that Z leaves open. A walk from `x`, which does not come back to
+    it, passes through a node outside Z unless both its edges point there, and
+    through one where they do if it is an ancestor of Z, or in Z. Walks may
+    repeat nodes and paths may not, but an open walk that shortens to a directed
+    path turns at a node of the first case.
     """
-    p = dag.num_nodes
-    reach = np.zeros((p, p), dtype=bool)
-    for v in reversed(dag.topological_order()):
-        row = reach[v]
-        for c in dag.children(v):
-            row[c] = True
-            row |= reach[c]
-    return reach
+    p = p_start.shape[0] - 1
+    stack = np.empty(3 * p, np.int64)
+    wrong = 0
+    for x in range(p):
+        inside = np.zeros(p, np.bool_)
+        for i in range(est_start[x], est_start[x + 1]):
+            inside[est[i]] = True
+        above = inside.copy()  # with the ancestors of Z
+        _close(above, parents, p_start, stack)
+        below = np.zeros(p, np.bool_)
+        for i in range(c_start[x], c_start[x + 1]):
+            below[children[i]] = True
+        _close(below, children, c_start, stack)
+        fails = below & above
+        _close(fails, children, c_start, stack)
 
-
-def _reachable(
-    parents: Sequence[Sequence[int]],
-    children: Sequence[Sequence[int]],
-    source: int,
-    z_mask: npt.NDArray[np.bool_],
-) -> npt.NDArray[np.bool_]:
-    """Return a mask of the nodes d-connected to `source` given the set in `z_mask`.
-
-    Koller and Friedman's ``Reachable`` (Algorithm 3.1): the conditioning set
-    and its ancestors are marked first, which are the colliders a trail may pass
-    through, and the graph is then walked in states ``(node, direction)``, the
-    direction recording whether the node was entered from a child or a parent.
-    Members of the conditioning set are never marked.
-    """
-    p = len(parents)
-    in_ancestry = z_mask.copy()
-    stack = [v for v in range(p) if z_mask[v]]
-    while stack:
-        v = stack.pop()
-        for u in parents[v]:
-            if not in_ancestry[u]:
-                in_ancestry[u] = True
-                stack.append(u)
-
-    # Direction 0: entered from a child; 1: entered from a parent. State 2 * v + d.
-    visited = np.zeros(2 * p, dtype=bool)
-    reached = np.zeros(p, dtype=bool)
-    frontier = [(source, 0)]
-    while frontier:
-        v, direction = frontier.pop()
-        state = 2 * v + direction
-        if visited[state]:
-            continue
-        visited[state] = True
-        blocked = bool(z_mask[v])
-        if not blocked:
-            reached[v] = True
-        if direction == 0:
-            # A non-collider: the trail goes on both ways unless v is conditioned on.
-            if not blocked:
-                for u in parents[v]:
-                    if not visited[2 * u]:
-                        frontier.append((u, 0))
-                for c in children[v]:
-                    if not visited[2 * c + 1]:
-                        frontier.append((c, 1))
-        else:
-            # Down is a non-collider; turning up makes v a collider, open only
-            # when v or one of its descendants is conditioned on.
-            if not blocked:
-                for c in children[v]:
-                    if not visited[2 * c + 1]:
-                        frontier.append((c, 1))
-            if in_ancestry[v]:
-                for u in parents[v]:
-                    if not visited[2 * u]:
-                        frontier.append((u, 0))
-    return reached
-
-
-def _adjustment_ok(
-    parents: list[list[int]],
-    children: list[list[int]],
-    reach: npt.NDArray[np.bool_],
-    x: int,
-    y: int,
-    z_mask: npt.NDArray[np.bool_],
-) -> bool:
-    """Return whether the set in `z_mask` satisfies the adjustment criterion for ``(x, y)``.
-
-    No member may descend from a node on a directed path from `x` to `y`, and
-    the set must d-separate `x` and `y` in the proper back-door graph, which
-    drops the first edge of each such path. The adjacency lists are restored
-    before returning.
-    """
-    p = reach.shape[0]
-    if reach[x, y]:
-        on_path = np.asarray(reach[x] & reach[:, y], dtype=bool)
-        on_path[y] = True
-        on_path[x] = False
-    else:
-        on_path = np.zeros(p, dtype=bool)
-
-    forbidden = on_path.copy()
-    for w in np.nonzero(on_path)[0]:
-        forbidden |= reach[w]
-    if bool((forbidden & z_mask).any()):
-        return False
-
-    cut = [c for c in children[x] if on_path[c]]
-    if cut:
-        children[x] = [c for c in children[x] if not on_path[c]]
-        for c in cut:
-            parents[c] = [u for u in parents[c] if u != x]
-    try:
-        return not bool(_reachable(parents, children, x, z_mask)[y])
-    finally:
-        if cut:
-            children[x] = sorted([*children[x], *cut])
-            for c in cut:
-                parents[c] = sorted([*parents[c], x])
+        seen = np.zeros((p, 3), np.bool_)
+        seen[x] = True
+        top = 0
+        for i in range(p_start[x], p_start[x + 1]):
+            seen[parents[i], UP] = True
+            stack[top] = 3 * parents[i] + UP
+            top += 1
+        for i in range(c_start[x], c_start[x + 1]):
+            seen[children[i], CAUSAL] = True
+            stack[top] = 3 * children[i] + CAUSAL
+            top += 1
+        while top > 0:
+            top -= 1
+            v, entered = divmod(stack[top], 3)
+            if not inside[v]:
+                fails[v] |= entered != CAUSAL
+                onwards = max(entered, DOWN)
+                for i in range(c_start[v], c_start[v + 1]):
+                    if not seen[children[i], onwards]:
+                        seen[children[i], onwards] = True
+                        stack[top] = 3 * children[i] + onwards
+                        top += 1
+            if above[v] if entered != UP else not inside[v]:
+                for i in range(p_start[v], p_start[v + 1]):
+                    if not seen[parents[i], UP]:
+                        seen[parents[i], UP] = True
+                        stack[top] = 3 * parents[i] + UP
+                        top += 1
+        for y in range(p):
+            if y != x:
+                wrong += below[y] if inside[y] else fails[y]
+    return wrong
 
 
 def sid(true: DAG, est: DAG) -> int:
@@ -192,22 +169,11 @@ def sid(true: DAG, est: DAG) -> int:
     if p != est.num_nodes:
         raise ValueError(f"node counts differ: true has {p}, est has {est.num_nodes}")
 
-    reach = _descendant_matrix(true)
-    parents = [sorted(true.parents(v)) for v in range(p)]
-    children = [sorted(true.children(v)) for v in range(p)]
-
-    wrong = 0
-    for x in range(p):
-        parents_est = est.parents(x)
-        z_mask = np.zeros(p, dtype=bool)
-        if parents_est:
-            z_mask[list(parents_est)] = True
-        for y in range(p):
-            if x == y:
-                continue
-            if y in parents_est:
-                if reach[x, y]:
-                    wrong += 1
-            elif not _adjustment_ok(parents, children, reach, x, y, z_mask):
-                wrong += 1
-    return wrong
+    if p == 0:
+        return 0
+    adjacency = true.adjacency().astype(bool)
+    return int(
+        _count_wrong(
+            *_lists(adjacency.T), *_lists(adjacency), *_lists(est.adjacency().astype(bool).T)
+        )
+    )

@@ -13,16 +13,27 @@ candidates). Removing ``v`` changes ``u`` only if ``v`` is toggled on that path
 (:meth:`OrderScorer.path_moves`). Every other jump adds exactly zero, so the
 gains, and hence the moves, are bit for bit those of a sweep that calls the
 evaluator at every jump.
+
+With an :class:`OrderScorer` that replays its paths, the default, the sweep and
+the climbs run in compiled code (:mod:`causalbase.order._insertion_kernels`) and
+make the same moves; the code here serves its subclasses and
+``incremental=False``.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from causalbase.order import _insertion_kernels as kernels
 from causalbase.order.evaluator import OrderScorer
+from causalbase.scores._families import make_table, nodes_of, scorer_of, tables_of, widened
+
+if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints
 
 __all__ = ["InsertionSearch"]
 
@@ -33,11 +44,26 @@ class InsertionSearch:
     Parameters
     ----------
     scorer : OrderScorer
-        Order evaluator; its caches are shared by every move.
+        Order evaluator; its caches are shared by every move. :meth:`run` does
+        what it says in compiled code, except with ``incremental=False``.
+    knowledge : Constraints, optional
+        What is known of the graph, which the start order has to respect; only
+        for the compiled code.
+
+    Attributes
+    ----------
+    parents : list of frozenset of int
+        The parents of every node in the network of the last order :meth:`run`
+        returned.
     """
 
-    def __init__(self, scorer: OrderScorer) -> None:
+    def __init__(self, scorer: OrderScorer, knowledge: Constraints | None = None) -> None:
         self.scorer = scorer
+        self.parents: list[frozenset[int]] = []
+        compiled = type(scorer) is OrderScorer and scorer.incremental
+        if knowledge is not None and not compiled:
+            raise ValueError("knowledge needs an OrderScorer with incremental=True")
+        self._compiled = _CompiledInsertion(scorer, knowledge) if compiled else None
         n = scorer.n_vars
         # Row u: OrderScorer.breaks(u, preds) and the path moves of u as a mask,
         # for the predecessor set each row was computed with (None: not yet).
@@ -170,7 +196,21 @@ class InsertionSearch:
         at ``deadline`` (a ``time.perf_counter`` value). Returns the order and
         its score.
         """
-        order = [int(u) for u in order]
+        if self._compiled is not None:
+            out, total, self.parents = self._compiled.run(order, rng, max_passes, deadline)
+            return out, total
+        order = self._climb([int(u) for u in order], rng, max_passes, deadline)
+        result = self.scorer.score(order)
+        self.parents = list(result.parents)
+        return order, result.total
+
+    def _climb(
+        self,
+        order: list[int],
+        rng: np.random.Generator,
+        max_passes: int | None,
+        deadline: float | None,
+    ) -> list[int]:
         passes = 0
         while True:
             improved = False
@@ -182,7 +222,123 @@ class InsertionSearch:
                     order.insert(j, v)
                     improved = True
                 if deadline is not None and time.perf_counter() > deadline:
-                    return order, self.scorer.score(order).total
+                    return order
             passes += 1
             if not improved or (max_passes is not None and passes >= max_passes):
-                return order, self.scorer.score(order).total
+                return order
+
+
+class _CompiledInsertion:
+    """:meth:`InsertionSearch.run` over :mod:`causalbase.order._insertion_kernels`."""
+
+    def __init__(self, scorer: OrderScorer, knowledge: Constraints | None) -> None:
+        score = scorer.family_score
+        self.n = n = int(score.n_vars)
+        self.codes = np.zeros((0, 0), np.uint8) if knowledge is None else knowledge.codes
+        self.words = (n + 63) // 64
+        self.climbs, self.max_steps = scorer.n_restarts + 1, int(scorer.max_steps)
+        self.tables = tables_of(score)
+        # The rows of the tables have a value per variable, and the states a few moves.
+        self.tables.limit = 0.75 * scorer._budget
+        self.limit = 0.25 * scorer._budget
+        self.scorer = scorer_of(score, self.tables)
+        self.scratch = kernels.make_scratch(n, self.words, self.scorer.M)
+        self.states = self._no_states()
+
+    def _no_states(self) -> kernels.States:
+        room = max(256, 4 * self.n)
+        return kernels.States(
+            make_table(room, self.words, 1),
+            np.full(self.n, -1, dtype=np.int64),
+            np.zeros(room + 1, dtype=np.int64),
+            np.zeros(8 * room, dtype=np.int64),
+            np.zeros(8 * room, dtype=np.int64),
+            self.codes,
+        )
+
+    def _make_room(self, may_clear: bool) -> bool:
+        """Widen by half the states, or forget them if that would pass the limit.
+
+        Returns whether it forgot them, which it does only if it may.
+        """
+        table, root, first, move, to, _ = self.states
+        nbytes = sum(a.nbytes for a in (*table, first, move, to))
+        if may_clear and 1.5 * nbytes > self.limit:
+            self.states = self._no_states()
+            self.scratch.held[0] = -1
+            return True
+        if int(table.count[0]) == table.keys.shape[0]:
+            table = widened(table)
+            first = _longer(first, table.keys.shape[0] + 1)
+        else:
+            move, to = (_longer(a, a.size + a.size // 2) for a in (move, to))
+        self.states = kernels.States(table, root, first, move, to, self.codes)
+        return False
+
+    def _advance(self, order: np.ndarray, visit: np.ndarray, at: np.ndarray, stop: int) -> None:
+        """Reinsert the variables of `visit` from ``at[0]`` to `stop`."""
+        sweep = self.sweep
+        served = cleared = None
+        while True:
+            status = kernels.one_pass(
+                self.scorer, self.states, order, visit, at, stop, self.climbs, self.max_steps,
+                self.tables.need, self.scratch, sweep,
+            )  # fmt: skip
+            if status == kernels.DONE:
+                return
+            now = (int(at[0]), int(np.count_nonzero(sweep.state < 0)), *sweep.at.tolist())
+            if status == kernels.FULL:
+                # Once per variable at most, or one that needs them all would never end.
+                if self._make_room(cleared != now[0]):
+                    cleared = now[0]
+                    sweep.state[:] = -1
+                    sweep.at[:] = 0
+                continue
+            if now != served:
+                served = now
+                self.tables.advance()
+            self.tables.serve()
+            self.scorer = self.scorer._replace(singles=self.tables.singles, rows=self.tables.rows)
+
+    def run(
+        self,
+        start: Sequence[int],
+        rng: np.random.Generator,
+        max_passes: int | None,
+        deadline: float | None,
+    ) -> tuple[list[int], float, list[frozenset[int]]]:
+        """Return the order, its score and the parents of every node."""
+        if self.scorer.M is None:  # the tables may have grown in another search
+            self.scorer = self.scorer._replace(singles=self.tables.singles, rows=self.tables.rows)
+        order = np.array([int(u) for u in start], dtype=np.int64)
+        n = order.size
+        self.sweep = kernels.Sweep(
+            np.zeros(4, dtype=np.int64),
+            np.zeros(3),
+            np.zeros(n, dtype=np.bool_),
+            np.zeros(n, dtype=np.bool_),
+            np.full(n, -1, dtype=np.int64),
+        )
+        passes = 0
+        late = False
+        while not late:
+            visit = rng.permutation(n).astype(np.int64)
+            at = np.zeros(2, dtype=np.int64)
+            while at[0] < n and not late:
+                self._advance(order, visit, at, n if deadline is None else int(at[0]) + 1)
+                late = deadline is not None and time.perf_counter() > deadline
+            passes += 1
+            if at[1] == 0 or (max_passes is not None and passes >= max_passes):
+                break
+        table, state = self.states.table, self.sweep.state
+        total = 0.0
+        for v in order.tolist():
+            total += float(table.values[state[v], 0])
+        parents = [frozenset(nodes_of(table.keys[s, 1:]).tolist()) for s in state.tolist()]
+        return order.tolist(), total, parents
+
+
+def _longer(a: np.ndarray, size: int) -> np.ndarray:
+    out = np.zeros(size, dtype=a.dtype)
+    out[: a.size] = a
+    return out

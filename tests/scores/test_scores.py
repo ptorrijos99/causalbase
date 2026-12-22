@@ -11,9 +11,10 @@ from causalbase.data import ContinuousDataset, DiscreteDataset
 from causalbase.graph import DAG
 from causalbase.scores import BDeuScore, BICScore, GaussianBICScore, log_likelihood, make_score
 from causalbase.scores._kernels import (
-    extension_buffers,
     family_extensions,
+    family_extensions_parallel,
     family_score,
+    make_work,
     value_bits,
 )
 
@@ -127,25 +128,70 @@ def test_a_batch_of_extensions_equals_each_family_alone_bit_for_bit() -> None:
     np.testing.assert_allclose(together, alone, rtol=1e-10)
 
 
-def test_reused_buffers_leave_nothing_behind() -> None:
-    """One set of buffers serves every family of a chunk, call after call: a family
+def test_reused_arrays_leave_nothing_behind() -> None:
+    """One set of work arrays serves every family of a chunk, call after call: a family
     counted by bitsets must leave nothing behind for one too wide for the dense table,
-    and terms cached for one family's priors must not reach a family with others."""
+    and terms kept for one family's priors must not reach a family with others."""
     rng = np.random.default_rng(11)
     cards = np.array([3, 2, 120, 2, 97], dtype=np.int64)
     columns = [rng.integers(0, c, size=60) for c in cards]
     values = np.asfortranarray(np.column_stack(columns).astype(np.int32))
-    bits, offsets = value_bits(values, cards)
+    bits = value_bits(values, cards)
     none = np.zeros(0, dtype=np.int64)
-    scratch = np.empty(240, dtype=np.int64)
-    buffers = extension_buffers(60, cards, len(scratch), 1)
+    work = make_work(60, cards)
     for node in (0, 1, 3, 0):
         extra = np.array([x for x in range(5) if x != node], dtype=np.int64)
-        together = family_extensions(
-            values, cards, node, none, extra, 1.0, len(scratch), bits, offsets, *buffers
-        )
+        together = family_extensions(values, cards, node, none, extra, 1.0, *bits, work)
         one = [np.array([x], dtype=np.int64) for x in extra]
-        assert list(together) == [family_score(values, cards, node, p, 1.0, scratch) for p in one]
+        fresh = [make_work(60, cards) for _ in extra]
+        assert list(together) == [
+            family_score(values, cards, node, p, 1.0, *bits, w)
+            for p, w in zip(one, fresh, strict=True)
+        ]
+
+
+@pytest.mark.parametrize("n_rows", [1, 63, 64, 65, 400])
+@pytest.mark.parametrize("room", [50, 500, 5000])  # by groups, by cells met, every cell
+@pytest.mark.parametrize("ess", [1.0, 0.0, -1.0], ids=["bdeu", "mle", "bds"])
+def test_rows_and_bitsets_count_the_same(n_rows, ess, room) -> None:
+    rng = np.random.default_rng(n_rows)
+    cards = np.array([2, 3, 2, 4, 2, 9, 3], dtype=np.int64)
+    values = np.column_stack([rng.integers(0, c, size=n_rows) for c in cards])
+    values[:, 4] = values[:, 0]  # so that some configurations never occur
+    values = np.asfortranarray(values.astype(np.int32))
+    bits = value_bits(values, cards)
+    no_bits = np.zeros((0, 1), np.uint64), bits[1]
+    work = make_work(n_rows, cards, 2, room)
+    for parents in ([], [1], [0, 4], [4, 2, 0], [5, 3, 1], [6, 2, 1, 0, 4]):
+        family = np.array(parents, dtype=np.int64)
+        extra = np.array([x for x in range(7) if x != 3 and x not in parents], dtype=np.int64)
+        node = 3 if 3 not in parents else 6
+        extra = extra[extra != node]
+        counts: dict[tuple[int, ...], np.ndarray] = {}
+        for row in values:
+            cell = counts.setdefault(tuple(row[family]), np.zeros(cards[node]))
+            cell[row[node]] += 1
+        q = float(np.prod(cards[family])) if ess >= 0 else float(len(counts))
+        a, expected = abs(ess) / q, 0.0
+        for cell in counts.values():
+            if ess == 0:
+                expected += sum(c * math.log(c / cell.sum()) for c in cell if c)
+                continue
+            expected += math.lgamma(a) - math.lgamma(a + cell.sum())
+            b = a / cards[node]
+            expected += sum(math.lgamma(b + c) - math.lgamma(b) for c in cell)
+        by_bits = family_score(values, cards, node, family, ess, *bits, work)
+        assert by_bits == pytest.approx(expected, rel=1e-11, abs=1e-11)
+        assert by_bits == family_score(values, cards, node, family, ess, *no_bits, work)
+        together = family_extensions(values, cards, node, family, extra, ess, *bits, work)
+        by_rows = family_extensions(values, cards, node, family, extra, ess, *no_bits, work)
+        assert list(together) == list(by_rows)
+        assert list(together) == list(
+            family_extensions_parallel(values, cards, node, family, extra, ess, *bits, work)
+        )
+        assert list(together) == [
+            family_score(values, cards, node, np.append(x, family), ess, *bits, work) for x in extra
+        ]
 
 
 def test_held_out_likelihood() -> None:

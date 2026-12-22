@@ -22,13 +22,29 @@ from causalbase.lingam._kernels import solve_lasso_cd
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from causalbase.knowledge import Constraints
+
 __all__ = ["estimate_b_from_cov", "estimate_b_lasso_from_cov"]
+
+
+def _possible(earlier: Sequence[int], child: int, knowledge: Constraints | None) -> Sequence[int]:
+    if knowledge is None:
+        return earlier
+    return [u for u in earlier if knowledge.may[u, child]]
+
+
+def _small(
+    b: npt.NDArray[np.float64], threshold: float, knowledge: Constraints | None
+) -> npt.NDArray[np.bool_]:
+    small: npt.NDArray[np.bool_] = np.abs(b) < threshold
+    return small if knowledge is None else small & ~knowledge.must.T
 
 
 def estimate_b_from_cov(
     causal_order: Sequence[int],
     cov: npt.NDArray[np.float64],
     prune_thres: float = 0.0,
+    knowledge: Constraints | None = None,
 ) -> npt.NDArray[np.float64]:
     """Estimate the coefficient matrix B by OLS.
 
@@ -40,6 +56,9 @@ def estimate_b_from_cov(
         Covariance matrix, shape ``(p, p)``.
     prune_thres : float
         Coefficients smaller than this in absolute value become zero.
+    knowledge : Constraints, optional
+        The arcs it rules out get no coefficient, and those it requires are not
+        pruned.
 
     Returns
     -------
@@ -50,7 +69,9 @@ def estimate_b_from_cov(
     b_est = np.zeros((p, p))
     for idx in range(1, len(causal_order)):
         child = causal_order[idx]
-        parents = causal_order[:idx]
+        parents = _possible(causal_order[:idx], child, knowledge)
+        if not parents:
+            continue
         sigma_pp = cov[np.ix_(parents, parents)]
         sigma_pc = cov[parents, child]
         try:
@@ -61,7 +82,7 @@ def estimate_b_from_cov(
         b_est[child, parents] = beta
 
     if prune_thres > 0:
-        b_est[np.abs(b_est) < prune_thres] = 0.0
+        b_est[_small(b_est, prune_thres, knowledge)] = 0.0
     return b_est
 
 
@@ -72,6 +93,7 @@ def estimate_b_lasso_from_cov(
     lambda_selection: str = "fixed",
     prune_thres: float = 0.05,
     gamma: float = 1.0,
+    knowledge: Constraints | None = None,
 ) -> npt.NDArray[np.float64]:
     """Estimate the coefficient matrix B by adaptive Lasso.
 
@@ -90,6 +112,9 @@ def estimate_b_lasso_from_cov(
         Coefficients smaller than this in absolute value become zero.
     gamma : float
         Exponent of the adaptive weights.
+    knowledge : Constraints, optional
+        The arcs it rules out get no coefficient, and those it requires are
+        neither penalised nor pruned.
 
     Returns
     -------
@@ -105,7 +130,9 @@ def estimate_b_lasso_from_cov(
     b_est = np.zeros((p, p))
     for idx in range(1, len(causal_order)):
         child = causal_order[idx]
-        parents = causal_order[:idx]
+        parents = _possible(causal_order[:idx], child, knowledge)
+        if not parents:
+            continue
         sigma_pp = cov[np.ix_(parents, parents)]
         sigma_pc = cov[parents, child]
         sigma_cc = cov[child, child]
@@ -117,6 +144,8 @@ def estimate_b_lasso_from_cov(
             beta_ols = np.linalg.lstsq(sigma_pp, sigma_pc, rcond=None)[0]
 
         weights = 1.0 / (np.abs(beta_ols) ** gamma + 1e-10)
+        if knowledge is not None:
+            weights[knowledge.must[parents, child]] = 0.0
 
         if lambda_selection == "fixed":
             lmbda = float(0.01 * np.mean(np.diag(sigma_pp)))
@@ -152,5 +181,5 @@ def estimate_b_lasso_from_cov(
 
         b_est[child, parents] = beta
 
-    b_est[np.abs(b_est) < prune_thres] = 0.0
+    b_est[_small(b_est, prune_thres, knowledge)] = 0.0
     return b_est

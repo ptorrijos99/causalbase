@@ -8,10 +8,9 @@ The Bernoulli prior of :class:`~causalbase.scores.BDeuScore` adds
 between families of a node, so a search learns the same structures; adding the
 constant ``(N - 1) log(1 - p)`` gives Tetrad's absolute values as well.
 
-``BDeuScore(prior="tetrad")`` computes the same values with the compiled
-engine; this class is the engine's fallback without numba, the source of the
-Bernoulli BDeu that GES and XGES search for it (its ``_search_view``), and
-the reference the tests compare it against.
+``BDeuScore(prior="tetrad")`` computes the same values uncached; this class is
+the source of the Bernoulli BDeu that GES and XGES search for it (its
+``_search_view``), and the reference the tests compare it against.
 """
 
 from __future__ import annotations

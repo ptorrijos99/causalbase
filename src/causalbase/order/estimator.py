@@ -10,9 +10,8 @@ from causalbase.order.flop import flop
 from causalbase.order.polished import Polish, order_search
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from causalbase.graph import DAG
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore, Prior, ScoreName
     from causalbase.search import SearchResult
 
@@ -28,11 +27,13 @@ def _check_order_search(init: object, max_iter: object, time_limit: object) -> N
         raise ValueError("set time_limit, max_iter or both, or the search never ends")
 
 
-def _first_order(score: FamilyScore, initial_graph: DAG | None, init: Init) -> list[int]:
+def _first_order(
+    score: FamilyScore, initial_graph: DAG | None, init: Init, knowledge: Constraints | None
+) -> list[int]:
     """Return a topological order of `initial_graph`, or of the network `init` learns."""
     if initial_graph is not None:
         return [int(v) for v in initial_graph.topological_order()]
-    return initial_order(score, init)
+    return initial_order(score, init, knowledge)
 
 
 class OrderSearch(ScoreEstimator):
@@ -99,13 +100,17 @@ class OrderSearch(ScoreEstimator):
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
         The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
 
     Attributes
     ----------
     dag_ : DAG
         The learned network.
     cpdag_ : PDAG
-        Its Markov equivalence class.
+        Its Markov equivalence class, or the part of it that agrees with
+        `knowledge`.
     score_ : float
         The score of `dag_` under `criterion`, with the structure prior chosen
         (with ``prior="tetrad"``, the value Tetrad reports).
@@ -148,6 +153,7 @@ class OrderSearch(ScoreEstimator):
         random_state: int | None = None,
         cache_mb: float | None = 2048,
         n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
     ) -> None:
         self.criterion = criterion
         self.ess = ess
@@ -164,6 +170,7 @@ class OrderSearch(ScoreEstimator):
         self.random_state = random_state
         self.cache_mb = cache_mb
         self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
     def _check(self) -> None:
         super()._check()
@@ -176,11 +183,11 @@ class OrderSearch(ScoreEstimator):
             check_positive("cache_mb", self.cache_mb)
 
     def _search(
-        self, score: FamilyScore, initial_graph: DAG | None, names: Sequence[str]
+        self, score: FamilyScore, initial_graph: DAG | None, knowledge: Constraints | None
     ) -> SearchResult:
         return order_search(
             score,
-            _first_order(score, initial_graph, self.init),
+            _first_order(score, initial_graph, self.init, knowledge),
             polish=self.polish,
             n_restarts=self.n_restarts,
             n_pair_candidates=self.n_pair_candidates,
@@ -188,6 +195,7 @@ class OrderSearch(ScoreEstimator):
             time_limit=self.time_limit,
             random_state=self.random_state,
             cache_mb=self.cache_mb,
+            knowledge=knowledge,
         )
 
 
@@ -246,13 +254,17 @@ class FLOP(ScoreEstimator):
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
         The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
 
     Attributes
     ----------
     dag_ : DAG
         The learned network.
     cpdag_ : PDAG
-        Its Markov equivalence class.
+        Its Markov equivalence class, or the part of it that agrees with
+        `knowledge`.
     score_ : float
         The score of `dag_` under `criterion`, with the structure prior chosen
         (with ``prior="tetrad"``, the value Tetrad reports).
@@ -293,6 +305,7 @@ class FLOP(ScoreEstimator):
         cache_mb: float | None = 2048,
         polish: Literal["none", "xges"] = "none",
         n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
     ) -> None:
         self.criterion = criterion
         self.ess = ess
@@ -307,6 +320,7 @@ class FLOP(ScoreEstimator):
         self.cache_mb = cache_mb
         self.polish = polish
         self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
     def _check(self) -> None:
         super()._check()
@@ -317,14 +331,15 @@ class FLOP(ScoreEstimator):
             raise ValueError(f"polish must be 'none' or 'xges', got {self.polish!r}")
 
     def _search(
-        self, score: FamilyScore, initial_graph: DAG | None, names: Sequence[str]
+        self, score: FamilyScore, initial_graph: DAG | None, knowledge: Constraints | None
     ) -> SearchResult:
         return flop(
             score,
-            _first_order(score, initial_graph, self.init),
+            _first_order(score, initial_graph, self.init, knowledge),
             max_iter=self.max_iter,
             time_limit=self.time_limit,
             random_state=self.random_state,
             cache_mb=self.cache_mb,
+            knowledge=knowledge,
             polish=self.polish,
         )

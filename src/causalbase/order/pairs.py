@@ -19,6 +19,7 @@ from causalbase.graph import DAG
 from causalbase.scores._compiled import engine_of
 
 if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints
     from causalbase.scores import FamilyScore
 
 __all__ = ["pair_polish"]
@@ -38,7 +39,12 @@ def _descendants(children: list[set[int]], v: int) -> set[int]:
     return seen
 
 
-def pair_polish(score: FamilyScore, dag: DAG, n_candidates: int = 10) -> tuple[DAG, float, int]:
+def pair_polish(
+    score: FamilyScore,
+    dag: DAG,
+    n_candidates: int = 10,
+    knowledge: Constraints | None = None,
+) -> tuple[DAG, float, int]:
     """Add parents (singly, or in pairs when no single one helps) until no node improves.
 
     Parameters
@@ -51,6 +57,8 @@ def pair_polish(score: FamilyScore, dag: DAG, n_candidates: int = 10) -> tuple[D
     n_candidates : int, default=10
         Pairs are drawn from this many best single candidates; 0 turns pairs off, leaving a greedy
         single-addition climb.
+    knowledge : Constraints, optional
+        The arcs it rules out are not added.
 
     Returns
     -------
@@ -68,7 +76,13 @@ def pair_polish(score: FamilyScore, dag: DAG, n_candidates: int = 10) -> tuple[D
         for v in range(n):
             while True:
                 desc = _descendants(children, v)
-                cands = [u for u in range(n) if u not in desc and u not in parents[v]]
+                cands = [
+                    u
+                    for u in range(n)
+                    if u not in desc
+                    and u not in parents[v]
+                    and (knowledge is None or knowledge.may[u, v])
+                ]
                 if not cands:
                     break
                 base = float(engine.local_score(v, frozenset(parents[v])))

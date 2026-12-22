@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -10,9 +11,11 @@ import numpy as np
 from causalbase._parallel import numba_threads
 from causalbase.scores._family import FamilyScore
 from causalbase.scores._kernels import (
-    extension_buffers,
+    Work,
     family_extensions,
+    family_extensions_parallel,
     family_score,
+    make_work,
     value_bits,
 )
 
@@ -44,10 +47,9 @@ class _DiscreteScore(FamilyScore):
         self.data = data
         self._values = np.asfortranarray(data.values)
         self._cards = data.cardinalities.astype(np.int64)
-        self._scratch = np.empty(max(4 * data.n_rows, 64), dtype=np.int64)
-        # Work buffers of the batch kernel, one row per thread, made on first use.
-        self._buffers: tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]] | None = None
-        # Row bitsets per value, for counting small tables by popcount; skipped when large.
+        # One chunk per thread, made on first use.
+        self._work: Work | None = None
+        # Row bitsets per value, for counting by popcount; skipped when large.
         bit_bytes = int(self._cards.sum()) * ((data.n_rows + 63) // 64) * 8
         if bit_bytes <= 256 * 2**20:
             self._bits, self._offsets = value_bits(self._values, self._cards)
@@ -57,32 +59,31 @@ class _DiscreteScore(FamilyScore):
                 np.zeros(data.n_vars + 1, np.int64),
             )
 
+    def _work_for(self, chunks: int) -> Work:
+        if self._work is None or len(self._work.turn) != chunks:
+            self._work = make_work(self.data.n_rows, self._cards, chunks)
+        return self._work
+
     def _count(self, node: int, parents: npt.NDArray[np.int64], ess: float) -> float:
-        return float(family_score(self._values, self._cards, node, parents, ess, self._scratch))
+        work = self._work_for(self._threads)
+        return float(
+            family_score(
+                self._values, self._cards, node, parents, ess, self._bits, self._offsets, work
+            )
+        )
 
     def _count_extensions(
         self, node: int, parents: npt.NDArray[np.int64], extra: npt.NDArray[np.int64], ess: float
     ) -> npt.NDArray[np.float64]:
         threads = self._threads
-        if self._buffers is None or len(self._buffers[0]) < threads:
-            self._buffers = extension_buffers(
-                self._values.shape[0], self._cards, len(self._scratch), threads
-            )
-        ints, floats = self._buffers
-        with numba_threads(threads):
-            out: npt.NDArray[np.float64] = family_extensions(
-                self._values,
-                self._cards,
-                node,
-                parents,
-                extra,
-                ess,
-                len(self._scratch),
-                self._bits,
-                self._offsets,
-                ints[:threads],
-                floats[:threads],
-            )
+        work = self._work_for(threads)
+        parallel = threads > 1 and len(extra) >= 8 * threads
+        kernel = family_extensions_parallel if parallel else family_extensions
+        with numba_threads(threads) if parallel else nullcontext():
+            out: npt.NDArray[np.float64] = kernel(
+                self._values, self._cards, node, parents, extra, ess, self._bits, self._offsets,
+                work,
+            )  # fmt: skip
         return out
 
 
@@ -104,8 +105,7 @@ class BDeuScore(_DiscreteScore):
       and ``m = n_rows - 1``: the Bernoulli prior with the number of rows in
       place of the number of variables, constant included, so that the values
       are Tetrad's (and those of MCTS-BN, IPMU 2024). `expected_parents` is
-      Tetrad's structure prior. The values come from the compiled engine,
-      which does not cache them.
+      Tetrad's structure prior. Its values are not cached.
 
     Every search takes either. GES and XGES search Tetrad's prior through the
     Bernoulli BDeu with the same ``p``, whose differences between the families
@@ -232,14 +232,7 @@ class BDeuScore(_DiscreteScore):
         if self._compiled is None:
             from causalbase.scores._compiled import CompiledBDeu
 
-            self._compiled = CompiledBDeu(
-                self.data,
-                self.ess,
-                self.expected_parents,
-                self.n_jobs,
-                prior=self.prior,
-                sparse=self.sparse,
-            )
+            self._compiled = CompiledBDeu(self)
         return self._compiled
 
     def compute_family(self, node: int, parents: npt.NDArray[np.int64]) -> float:

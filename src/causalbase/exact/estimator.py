@@ -9,9 +9,8 @@ from causalbase._validation import check_count, check_time_limit
 from causalbase.exact.dp import exact_search
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from causalbase.graph import DAG
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore, Prior, ScoreName
     from causalbase.search import SearchResult
 
@@ -61,13 +60,17 @@ class ExactSearch(ScoreEstimator):
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
         The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
 
     Attributes
     ----------
     dag_ : DAG
         The learned network.
     cpdag_ : PDAG
-        Its Markov equivalence class.
+        Its Markov equivalence class, or the part of it that agrees with
+        `knowledge`.
     score_ : float
         The score of `dag_` under `criterion`, with the structure prior chosen
         (with ``prior="tetrad"``, the value Tetrad reports).
@@ -103,6 +106,7 @@ class ExactSearch(ScoreEstimator):
         max_parents: int | None = None,
         time_limit: float | None = None,
         n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
     ) -> None:
         self.criterion = criterion
         self.ess = ess
@@ -113,6 +117,7 @@ class ExactSearch(ScoreEstimator):
         self.max_parents = max_parents
         self.time_limit = time_limit
         self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
     def _check(self) -> None:
         super()._check()
@@ -120,18 +125,19 @@ class ExactSearch(ScoreEstimator):
         check_time_limit(self.time_limit)
 
     def _search(
-        self, score: FamilyScore, initial_graph: DAG | None, names: Sequence[str]
+        self, score: FamilyScore, initial_graph: DAG | None, knowledge: Constraints | None
     ) -> SearchResult:
         if self.max_parents is None:
-            return exact_search(score)
+            return exact_search(score, knowledge=knowledge)
         start = (
             [int(v) for v in initial_graph.topological_order()]
             if initial_graph is not None
-            else initial_order(score, "ges")
+            else initial_order(score, "ges", knowledge)
         )
         return exact_search(
             score,
             max_parents=self.max_parents,
             initial_order=start,
             time_limit=self.time_limit,
+            knowledge=knowledge,
         )

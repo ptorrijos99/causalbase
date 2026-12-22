@@ -1,400 +1,319 @@
-"""The greedy hill climb that drives GES's phases and XGES.
+"""The greedy climb that drives GES's phases and XGES, over compiled kernels.
 
-The climb caches the best operator of each kind into every child. An operator
-into `y` depends on the neighbourhood of `y` and on which neighbours of `y`
-each `x` is adjacent to, so after a step only the children whose own
-neighbourhood changed, or one of whose undirected neighbours changed, are
-re-scored. A Reverse into `y` also depends on the parents of its `x`, a child
-of `y`, so a climb with Reverses re-scores the parents of what changed too.
-
-Whether a semi-directed path is blocked depends on more of the graph, though:
-an Insert or a Reverse into `y` can become valid when a step cuts a path from
-`y`, and every such path reaches a node the step changed. The cached best is
-re-checked before it is applied, and the climb either re-scores every child
-once more when the cache runs dry, or re-scores, after each step, the children
-from which a changed node can be reached. Both end at a local optimum of the
-full neighbourhood; the first is cheaper over a long climb, the second over a
-short one.
+:mod:`causalbase.search._kernels` holds the operators, the graph and the climb.
+An :class:`Engine` ties them to a score and to what the search may do: it
+serves the families the kernels ask for, and gives them more room when a graph
+or a table outgrows its own.
 """
 
 from __future__ import annotations
 
-import heapq
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from causalbase.search import _operators as ops
+from causalbase.graph import PDAG
+from causalbase.scores._families import mask_of, nodes_of, scorer_of, tables_of
+from causalbase.search import _kernels as kernels
+from causalbase.search._kernels import DELETE, INSERT, REVERSE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    import numpy.typing as npt
 
-    from causalbase.graph import PDAG
+    from causalbase.knowledge import Constraints
     from causalbase.scores import Score
-    from causalbase.search._knowledge import Knowledge
 
-__all__ = [
-    "backward_phase",
-    "forward_phase",
-    "marginal_sources",
-    "sources_of",
-    "xges0",
-]
+__all__ = ["DELETE", "INSERT", "REVERSE", "Climb", "Engine", "Pair", "marginal_pairs", "rules_of"]
 
 Pair = tuple[int, int]
-Sources = Sequence["frozenset[int] | None"]
-"""Per child `y`, the nodes `x` an operator into `y` may come from; ``None`` is any."""
-_Finder = Callable[["PDAG", int, "frozenset[int] | None"], "ops.Best"]
-_Applier = Callable[["PDAG", int, int, frozenset[int]], None]
+
+_ALL = np.array((DELETE, REVERSE, INSERT), dtype=np.int64)
 
 
-@dataclass(frozen=True)
-class _Kind:
-    """One kind of operator: how to find the best ones into a child, and apply one."""
-
-    find: _Finder
-    apply: _Applier
-    sources: Sources | None = None
-    allowed: Callable[[int, int], bool] | None = None
-    # Whether an edit at a node changes the operators into its parents too.
-    parents_matter: bool = False
-    # Whether validity depends on semi-directed paths, which an edit anywhere downstream can cut.
-    uses_paths: bool = False
-
-
-def sources_of(candidates: frozenset[Pair] | None, n: int) -> list[frozenset[int]] | None:
-    """Return, per child `y`, the `x` with ``(x, y)`` in `candidates`; ``None`` for no limit."""
-    if candidates is None:
-        return None
-    lists: list[set[int]] = [set() for _ in range(n)]
-    for x, y in candidates:
-        lists[y].add(x)
-    return [frozenset(s) for s in lists]
+def _near_singular(matrix: npt.NDArray[np.float64]) -> bool:
+    """Return whether the others explain some variable of a covariance matrix but for 1e-8."""
+    scale = np.sqrt(np.diag(matrix))
+    if not np.all(scale > 0):
+        return True
+    correlation = matrix / np.outer(scale, scale)
+    try:
+        np.linalg.cholesky(correlation - 1e-8 * np.eye(scale.size))
+    except np.linalg.LinAlgError:
+        return True
+    return False
 
 
-def _intersect(a: Sources | None, b: Sources | None) -> Sources | None:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return [u if v is None else v if u is None else u & v for u, v in zip(a, b, strict=True)]
-
-
-def marginal_sources(score: Score, n: int) -> list[frozenset[int]]:
-    """Return, per node `y`, the `x` whose edge with `y` alone improves the score.
+def marginal_pairs(score: Score, n: int) -> npt.NDArray[np.bool_]:
+    """Return at ``[x, y]`` whether an edge between `x` and `y` alone improves the score.
 
     The first step of fGES under its one-edge faithfulness assumption (Ramsey
     et al., 2017): pairs that the score finds marginally independent never
     become adjacent. Both directions of a pair are kept if either improves,
     which for a score-equivalent score is the same as both.
     """
-    found: list[set[int]] = [set() for _ in range(n)]
+    found = np.zeros((n, n), dtype=np.bool_)
     nodes = np.arange(n, dtype=np.intp)
-    for y in range(n):
+    for y in range(n if n > 1 else 0):
         xs = nodes[nodes != y]
-        if xs.size == 0:
-            continue
         alone = float(score.local_score(y, frozenset()))
         with_x = np.asarray(score.local_scores_with(y, frozenset(), xs), dtype=np.float64)
-        for x, s in zip(xs.tolist(), with_x.tolist(), strict=True):
-            delta = s - alone
-            if delta > 0 and not ops._is_noise(delta, s, alone):
-                found[y].add(x)
-                found[x].add(y)
-    return [frozenset(s) for s in found]
+        scale = np.maximum(np.maximum(np.abs(with_x), abs(alone)), 1.0)
+        found[xs, y] = with_x - alone > kernels.REL_TOL * scale
+    return found | found.T
 
 
-def check_cycles(score: Score) -> bool:
-    """Whether a search with `score` must watch for graphs it comes back to.
+def rules_of(
+    n: int,
+    candidates: Collection[Pair] | None = None,
+    knowledge: Constraints | None = None,
+    screen: npt.NDArray[np.bool_] | None = None,
+) -> npt.NDArray[np.uint8]:
+    """Return at ``[x, y]`` the kinds of operator `(x, y)` a search may apply, as bits.
 
-    Only a score that is not score-equivalent can bring it back; one that does not say
-    is watched.
+    Parameters
+    ----------
+    n : int
+        Number of variables.
+    candidates : collection of (int, int), optional
+        If given, the only ordered pairs that Inserts and Deletes consider.
+    knowledge : Constraints, optional
+        No Insert or Reverse adds an arc it rules out, and no Delete removes an
+        edge it requires.
+    screen : np.ndarray, optional
+        The pairs an Insert may join, as :func:`marginal_pairs` returns them.
     """
-    return not getattr(score, "score_equivalent", False)
+    add = np.ones((n, n), dtype=np.bool_)
+    if candidates is not None:
+        add[:] = False
+        for x, y in candidates:
+            add[x, y] = True
+    remove = add.copy()
+    reverse = np.ones((n, n), dtype=np.bool_)
+    if screen is not None:
+        add &= screen
+    if knowledge is not None:
+        add &= knowledge.may
+        remove &= ~(knowledge.must | knowledge.must.T)
+        reverse &= knowledge.may
+    out: npt.NDArray[np.uint8] = (
+        add.astype(np.uint8) << INSERT
+        | remove.astype(np.uint8) << DELETE
+        | reverse.astype(np.uint8) << REVERSE
+    ).astype(np.uint8)
+    return out
 
 
-def _climb(
-    pdag: PDAG,
-    kinds: Sequence[_Kind],
-    *,
-    changed: Iterable[int] | None = None,
-    exhaustive: bool = True,
-    in_place: bool = False,
-    check_cycles: bool = True,
-) -> tuple[PDAG, float, int]:
-    """Apply the best operator of the first kind that has one, until none improves.
+class Climb:
+    """A graph being edited, with the operators cached for it."""
 
-    Returns the final graph, the sum of the improvements applied and the
-    number of operators applied. The climb
-    first scores every child, or, given the nodes `changed` by an edit of a
-    local optimum, only the children that edit touched. With `exhaustive` it
-    re-scores every child when the cache runs dry; without, it re-scores after
-    each step the children upstream of the edit for the kinds that use paths,
-    and stops when the cache runs dry. Either way it stops at a local optimum
-    of the operators it climbs with. With `in_place` it edits `pdag` itself.
-    With `check_cycles` it stops when it comes back to a graph it has left, which
-    only a score that is not score-equivalent can make it do.
-    """
-    current = pdag if in_place else pdag.copy()
-    n = current.num_nodes
-    # Per kind, the best operator into each child: its parent, improvement and subset.
-    caches: list[list[tuple[int, float, frozenset[int]] | None]] = [[None] * n for _ in kinds]
-    # Per kind, a max-heap of those by improvement, then smallest pair. Each scoring
-    # of a child stamps its entry; an entry with an older stamp is stale, and skipped.
-    heaps: list[list[tuple[float, int, int, int]]] = [[] for _ in kinds]
-    stamps = [[0] * n for _ in kinds]
-
-    def score_child(k: int, y: int) -> ops.Best:
-        """Score the operators of kind `k` into `y`, cache the best and return them all."""
-        kind = kinds[k]
-        xs, deltas, which, subsets = kind.find(
-            current, y, kind.sources[y] if kind.sources is not None else None
+    def __init__(self, graph: kernels.Graph, n: int, words: int, *, pending: bool) -> None:
+        self.graph = graph
+        self.state = kernels.State(
+            np.full((3, n), -np.inf),
+            np.zeros((3, n), dtype=np.int64),
+            np.zeros((3, n, words), dtype=np.uint64),
+            np.full((3, n), pending),
+            np.zeros((3, n), dtype=np.bool_),
+            np.array([pending]),
+            np.zeros(1),
+            np.zeros(1, dtype=np.int64),
         )
-        if kind.allowed is not None and xs.size:
-            keep = [i for i, x in enumerate(xs.tolist()) if kind.allowed(x, y)]
-            xs, deltas, which = xs[keep], deltas[keep], which[keep]
-        stamps[k][y] += 1
-        if xs.size:
-            i = int(np.argmax(deltas))  # the first of the largest: the smallest parent
-            best = (int(xs[i]), float(deltas[i]), subsets[which[i]])
-            caches[k][y] = best
-            heapq.heappush(heaps[k], (-best[1], best[0], y, stamps[k][y]))
-        else:
-            caches[k][y] = None
-        return xs, deltas, which, subsets
 
-    def rescore(edited: Iterable[int] | None) -> None:
-        """Re-score, per kind, the children whose operators an edit of `edited` may alter."""
-        if edited is None:
-            for y in range(n):
-                for k in range(len(kinds)):
-                    score_child(k, y)
-            return
-        edited = set(edited)
-        near = set(edited)
-        for v in edited:
-            near |= current._undirected_set(v)
-        wide: set[int] | None = None
-        upstream: set[int] | None = None
-        for k, kind in enumerate(kinds):
-            children = near
-            if kind.parents_matter:
-                if wide is None:
-                    wide = set(near)
-                    for v in edited:
-                        wide |= current._parents_set(v)
-                children = wide
-            if kind.uses_paths and not exhaustive:
-                if upstream is None:
-                    upstream = _upstream(current, edited)
-                children = children | upstream
-            for y in sorted(children):
-                score_child(k, y)
+    @property
+    def gain(self) -> float:
+        """float: The improvements applied so far."""
+        return float(self.state.gain[0])
 
-    def pop_best(k: int) -> tuple[int, int, frozenset[int], float] | None:
-        heap = heaps[k]
-        while heap:
-            _, x, y, stamped = heap[0]
-            cached = caches[k][y]
-            if stamped != stamps[k][y] or cached is None:
-                heapq.heappop(heap)
-                continue
-            # Apply it only if scoring `y` again still gives this operator for `x`.
-            xs, deltas, which, subsets = score_child(k, y)
-            i = int(np.searchsorted(xs, x))
-            if i < xs.size and xs[i] == x and (deltas[i], subsets[which[i]]) == cached[1:]:
-                return x, y, cached[2], cached[1]
-        return None
+    @property
+    def steps(self) -> int:
+        """int: The operators applied so far."""
+        return int(self.state.steps[0])
 
-    def next_step() -> tuple[int, tuple[int, int, frozenset[int], float]] | None:
-        for k in range(len(kinds)):
-            found = pop_best(k)
-            if found is not None:
-                return k, found
-        return None
+    def key(self) -> bytes:
+        """Return what identifies the graph."""
+        return self.graph.adj.tobytes()
 
-    rescore(changed)
-    gain = 0.0
-    steps = 0
-    # The claimed gain up to each graph visited. With a score-equivalent score every
-    # step raises the score of the class, so no graph comes back; with one that is not,
-    # a step may claim a gain the class does not have, and the climb stops when it
-    # returns to a graph it has left (with the gain it had claimed on reaching it).
-    seen = {hash(current): gain} if check_cycles else None
-    while True:
-        step = next_step()
-        if step is None:
-            if not exhaustive:
-                return current, gain, steps
-            rescore(None)
-            step = next_step()
-            if step is None:
-                return current, gain, steps
-        k, (x, y, subset, delta) = step
-        kinds[k].apply(current, x, y, subset)
-        gain += delta
-        steps += 1
-        # Every node whose marks may differ from before the step: those the operator
-        # edited and those the completion changed. A node edited and then restored is
-        # re-scored for nothing, which leaves its cached operators as they were.
-        rescore({x, y, *subset, *current._complete_in_place().ravel().tolist()})
-        if seen is not None:
-            key = hash(current)
-            if key in seen:
-                return current, seen[key], steps
-            seen[key] = gain
+    def pdag(self) -> PDAG:
+        """Return the graph."""
+        return PDAG.from_adjacency(self.graph.adj)
+
+    def widen(self) -> None:
+        """Give every node room for twice as many neighbours."""
+        adj, nbr, deg = self.graph
+        self.graph = kernels.Graph(adj, np.concatenate((nbr, np.zeros_like(nbr)), axis=1), deg)
 
 
-def _upstream(pdag: PDAG, nodes: set[int]) -> set[int]:
-    """Return the nodes with a semi-directed path to one of `nodes`, `nodes` included."""
-    seen = set(nodes)
-    stack = list(nodes)
-    while stack:
-        v = stack.pop()
-        for w in (*pdag._parents_set(v), *pdag._undirected_set(v)):
-            if w not in seen:
-                seen.add(w)
-                stack.append(w)
-    return seen
-
-
-def forward_phase(
-    score: Score,
-    pdag: PDAG,
-    candidates: frozenset[Pair] | None = None,
-    max_t_size: int | None = None,
-    knowledge: Knowledge | None = None,
-    max_parents: int | None = None,
-    sources: Sources | None = None,
-) -> tuple[PDAG, int]:
-    """Apply the best Insert until none improves the score; return the CPDAG and the steps.
+class Engine:
+    """The climb over equivalence classes with one score and one set of limits.
 
     Parameters
     ----------
     score : Score
-        Decomposable score.
-    pdag : PDAG
-        Starting CPDAG. It is not modified.
-    candidates : frozenset of (int, int), optional
-        If given, only these ordered pairs ``(x, y)`` are considered for
-        ``x -> y``.
+        Decomposable score. The families it scores are kept in its tables.
+    allowed : np.ndarray, optional
+        What :func:`rules_of` returns. Everything is allowed by default.
     max_t_size : int or None, default=None
-        Largest `T` tried per pair; ``None`` tries every subset.
-    knowledge : Knowledge, optional
-        Forbidden adjacencies are never inserted.
-    max_parents : int or None, optional
-        No Insert gives its child more parents than this.
-    sources : sequence of frozenset or None, optional
-        Per child, the only nodes an Insert into it may come from, on top of
-        `candidates`.
+        Largest `T` an Insert or a Reverse tries; ``None`` tries every subset.
+    max_parents : int or None, default=None
+        No Insert or Reverse gives its child more parents than this.
+    knowledge : Constraints, optional
+        Every class the climb visits has a DAG that agrees with it. The rules on
+        single operators are in `allowed`.
     """
 
-    def find(g: PDAG, y: int, xs: frozenset[int] | None) -> ops.Best:
-        return ops.best_inserts_into(score, g, y, max_t_size, max_parents, xs)
+    def __init__(
+        self,
+        score: Score,
+        *,
+        allowed: npt.NDArray[np.uint8] | None = None,
+        max_t_size: int | None = None,
+        max_parents: int | None = None,
+        knowledge: Constraints | None = None,
+    ) -> None:
+        self.score = score
+        self.n = n = int(score.n_vars)
+        self.words = words = (n + 63) // 64
+        directed = knowledge is not None and knowledge.directed
+        none = np.zeros((0, 0), dtype=np.uint8)
+        self.rules = kernels.Rules(
+            rules_of(n) if allowed is None else allowed,
+            n if max_t_size is None else min(int(max_t_size), n),
+            n if max_parents is None else min(int(max_parents), n),
+            directed,
+            knowledge.codes if knowledge is not None and directed else none,
+        )
+        self.tables = tables_of(score)
+        self.scorer = scorer_of(score, self.tables)
+        matrix = self.scorer.M
+        # Only a score that is not score-equivalent can bring a search back to a graph it
+        # has left; one that does not say is watched. The Gaussian scores stop being
+        # equivalent when a variable is a combination of others: its residual is rounding.
+        self.check_cycles = not getattr(score, "score_equivalent", False) or (
+            matrix is not None and _near_singular(matrix)
+        )
+        self._found = kernels.Found(
+            np.zeros(n), np.zeros((n, words), dtype=np.uint64), np.zeros(1, dtype=np.bool_)
+        )
+        side = 0 if matrix is None else n
+        self._scratch = kernels.Scratch(
+            np.empty((side, side)),
+            np.empty(side),
+            np.empty(side),
+            np.empty(n, dtype=np.int64),
+            np.empty(n, dtype=np.int64),
+            np.empty(n, dtype=np.bool_),
+            np.zeros(words, dtype=np.uint64),
+            np.zeros(words, dtype=np.uint64),
+            np.empty((side, side)),
+            np.zeros((side, words), dtype=np.uint64),
+            np.full(side, np.nan),
+            np.empty((side, side)),
+            np.zeros((n, n), dtype=np.uint8) if directed else none,
+        )
 
-    kind = _Kind(
-        find,
-        ops.apply_insert,
-        _intersect(sources_of(candidates, pdag.num_nodes), sources),
-        knowledge.may_add if knowledge else None,
-        uses_paths=True,
-    )
-    cpdag, _, steps = _climb(pdag, [kind], check_cycles=check_cycles(score))
-    return cpdag, steps
+    def start(self, pdag: PDAG) -> Climb:
+        """Return a climb from the CPDAG `pdag`, which is not modified."""
+        nbr, deg = pdag._neighbour_lists()
+        graph = kernels.Graph(pdag.adjacency().astype(np.uint8), nbr.copy(), deg.copy())
+        return Climb(graph, self.n, self.words, pending=True)
 
+    def _serve(self) -> None:
+        """Have the families the kernels asked for."""
+        self.tables.serve()
+        self.scorer = self.scorer._replace(singles=self.tables.singles, rows=self.tables.rows)
 
-def backward_phase(
-    score: Score,
-    pdag: PDAG,
-    candidates: frozenset[Pair] | None = None,
-    knowledge: Knowledge | None = None,
-) -> tuple[PDAG, int]:
-    """Apply the best Delete until none improves the score; return the CPDAG and the steps.
+    def _find(self, climb: Climb, kind: int, y: int, improving: bool) -> None:
+        self.tables.advance()
+        while True:
+            status = kernels.find(
+                climb.graph, self.scorer, self.rules, kind, y, improving,
+                self._found, self.tables.need, self._scratch,
+            )  # fmt: skip
+            if status == kernels.DONE:
+                return
+            if status == kernels.ROOM:
+                climb.widen()
+            else:
+                self._serve()
 
-    Parameters
-    ----------
-    score : Score
-        Decomposable score.
-    pdag : PDAG
-        Starting CPDAG. It is not modified.
-    candidates : frozenset of (int, int), optional
-        If given, only the edges between these ordered pairs ``(x, y)`` can be
-        deleted. An undirected edge is reachable from either ordering.
-    knowledge : Knowledge, optional
-        Required adjacencies are never deleted.
-    """
+    def operators(
+        self, graph: PDAG | Climb, kind: int, y: int, *, improving: bool = True
+    ) -> dict[int, tuple[float, frozenset[int]]]:
+        """Return, for each `x`, the best valid operator of `kind` ``(x, y, subset)``.
 
-    def find(g: PDAG, y: int, xs: frozenset[int] | None) -> ops.Best:
-        return ops.best_deletes_into(score, g, y, xs)
+        Nodes without one that improves the score are left out; with
+        ``improving=False``, for Deletes, every one counts whatever its sign.
+        """
+        climb = graph if isinstance(graph, Climb) else self.start(graph)
+        self._find(climb, kind, y, improving)
+        delta, subset, _ = self._found
+        return {
+            x: (
+                float(delta[x]),
+                frozenset(nodes_of(subset[x]).tolist()),
+            )
+            for x in np.flatnonzero(delta > -np.inf).tolist()
+        }
 
-    kind = _Kind(
-        find,
-        ops.apply_delete,
-        sources_of(candidates, pdag.num_nodes),
-        knowledge.may_remove if knowledge else None,
-    )
-    cpdag, _, steps = _climb(pdag, [kind], check_cycles=check_cycles(score))
-    return cpdag, steps
+    def climb(self, climb: Climb, kinds: Iterable[int], *, exhaustive: bool = True) -> int:
+        """Apply the best operator of the first of `kinds` that has one, until none improves.
 
+        Edits `climb` and returns the operators applied. See
+        :func:`causalbase.search._kernels.climb` for `exhaustive`. With a score
+        that is not score-equivalent a step may claim a gain the class does not
+        have; the climb then stops when it returns to a graph it has left, with
+        the gain it had claimed on reaching it.
+        """
+        order = np.array(tuple(kinds), dtype=np.int64)
+        turns = True if kernels.REVERSE in order else None
+        before = climb.steps
+        seen = {climb.key(): climb.gain} if self.check_cycles else None
+        done = None
+        while True:
+            # Watched, the climb stops after each step, to compare the graph with those before.
+            budget = -1 if seen is None else before + len(seen) - climb.steps
+            status = kernels.climb(
+                climb.graph, self.scorer, self.rules, climb.state, order, turns, exhaustive,
+                budget, self._found, self.tables.need, self._scratch,
+            )  # fmt: skip
+            if status == kernels.MISS:
+                now = climb.steps, int(climb.state.pending.sum())
+                if now != done:
+                    done = now
+                    self.tables.advance()
+                self._serve()
+                continue
+            if status == kernels.ROOM:
+                climb.widen()
+                continue
+            if status == kernels.STUCK:
+                raise ValueError("the graph has no consistent extension")
+            if seen is not None and climb.steps == before + len(seen):
+                key = climb.key()
+                if key in seen:
+                    climb.state.gain[0] = seen[key]
+                    break
+                seen[key] = climb.gain
+            if status == kernels.DONE:
+                break
+        return climb.steps - before
 
-def xges0(
-    score: Score,
-    pdag: PDAG,
-    *,
-    max_t_size: int | None = None,
-    knowledge: Knowledge | None = None,
-    max_parents: int | None = None,
-    sources: Sources | None = None,
-    banned: frozenset[Pair] = frozenset(),
-    changed: Iterable[int] | None = None,
-    exhaustive: bool = True,
-    in_place: bool = False,
-) -> tuple[PDAG, float, int]:
-    """Run XGES-0 from `pdag`: the best Delete, else the best Reverse, else the best Insert.
+    def force(self, climb: Climb, kind: int, x: int, y: int, subset: Iterable[int]) -> Climb:
+        """Return a climb from the graph of `climb`, not modified, after one operator.
 
-    Returns the CPDAG it stops at, the improvement over `pdag` and the
-    operators applied. `sources`
-    limits where Inserts come from, as in :func:`forward_phase`; `banned` are
-    ordered pairs ``(x, y)`` that may not become ``x -> y`` by an Insert or a
-    Reverse. `changed`, `exhaustive` and `in_place` are :func:`_climb`'s.
-    """
-
-    def deletes(g: PDAG, y: int, xs: frozenset[int] | None) -> ops.Best:
-        return ops.best_deletes_into(score, g, y, xs)
-
-    def reverses(g: PDAG, y: int, xs: frozenset[int] | None) -> ops.Best:
-        return ops.best_reverses_into(score, g, y, max_t_size, max_parents)
-
-    def inserts(g: PDAG, y: int, xs: frozenset[int] | None) -> ops.Best:
-        return ops.best_inserts_into(score, g, y, max_t_size, max_parents, xs)
-
-    def may_point(x: int, y: int) -> bool:
-        return (x, y) not in banned
-
-    def may_add(x: int, y: int) -> bool:
-        return (x, y) not in banned and (knowledge is None or knowledge.may_add(x, y))
-
-    kinds = [
-        _Kind(deletes, ops.apply_delete, None, knowledge.may_remove if knowledge else None),
-        _Kind(
-            reverses,
-            ops.apply_reverse,
-            None,
-            may_point if banned else None,
-            parents_matter=True,
-            uses_paths=True,
-        ),
-        _Kind(
-            inserts,
-            ops.apply_insert,
-            sources,
-            may_add if banned or knowledge else None,
-            uses_paths=True,
-        ),
-    ]
-    return _climb(
-        pdag, kinds, changed=changed, exhaustive=exhaustive, in_place=in_place,
-        check_cycles=check_cycles(score),
-    )  # fmt: skip
+        `climb` must have ended at a local optimum: only what the operator may
+        have altered is scored again.
+        """
+        adj, nbr, deg = climb.graph
+        out = Climb(
+            kernels.Graph(adj.copy(), nbr.copy(), deg.copy()), self.n, self.words, pending=False
+        )
+        out.state.blocked[:] = climb.state.blocked
+        mask = mask_of(subset, self.words)
+        status = kernels.force(
+            out.graph, out.state, _ALL, kind, x, y, mask, False, self.rules.directed
+        )
+        if status == kernels.STUCK:
+            raise ValueError("the graph has no consistent extension")
+        return out

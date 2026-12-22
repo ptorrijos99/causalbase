@@ -52,21 +52,27 @@ import math
 import time
 from collections.abc import Sequence
 from numbers import Integral
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from numba import njit, prange
 
+from causalbase._numba import helper
 from causalbase._parallel import numba_threads
 from causalbase._validation import check_time_limit
 from causalbase.data import DiscreteDataset
 from causalbase.exact._gaussian import gaussian_all_scores
 from causalbase.graph import DAG
-from causalbase.scores._compiled import CompiledBDeu, _lg_row, _lik_at, _sort_prefix, engine_of
+from causalbase.knowledge import constraints_on
+from causalbase.scores._compiled import CompiledBDeu, engine_of
 from causalbase.scores._family import FamilyScore
+from causalbase.scores._kernels import likelihood
 from causalbase.scores.bdeu import BICScore
 from causalbase.scores.gaussian import _GaussianScore
 from causalbase.search._result import SearchResult
+
+if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints, Knowledge
 
 __all__ = ["exact_search"]
 
@@ -104,81 +110,34 @@ def _refine(
     return new_g
 
 
-@njit(cache=True, nogil=True)
+@helper
 def _score(
-    G: int,
-    r: int,
-    qf: float,
-    ess: float,
-    prior: float,
-    cell: np.ndarray,
-    hist: np.ndarray,
-    keys: np.ndarray,
-    n_keys: np.ndarray,
-    table: np.ndarray,
-    kind: int,
-    per: float,
-) -> tuple[float, int]:
+    G: int, r: int, qf: float, ess: float, prior: float, cell: np.ndarray, counts: np.ndarray,
+    kept: np.ndarray, turn: np.ndarray, terms: np.ndarray, kind: int, per: float,
+) -> tuple[float, int]:  # fmt: skip
     """Return the score from the counts of ``G`` configurations, and the non-empty cells.
 
-    The counts are cleared. ``kind`` 0 is BDeu, summed exactly as the compiled
-    engine's ``_lik_at``: cell counts then configuration counts, each over its
-    distinct values in increasing order, with the same memoised ``lgamma``.
-    ``kind`` 1 is the BIC, ``sum n_jk log n_jk - sum n_j log n_j`` over the
-    same histograms less ``per`` per free parameter. A negative ``ess`` asks
-    for BDs, as in the engine: configurations absent from the data are left
-    out, and ``-ess`` is spread over the others.
+    The counts are cleared. ``kind`` 0 is BDeu, or BDs if ``ess`` is negative,
+    and ``kind`` 1 the BIC, whose ``ess`` is 0: the likelihood less ``per`` per
+    free parameter. The likelihood is the one of :mod:`causalbase.scores._kernels`,
+    to the last bit.
     """
-    hk, hj, vk, vj = hist[0], hist[1], hist[2], hist[3]
-    n_cell = 0
-    n_conf = 0
-    K = 0
+    n_jk, n_j = counts[0], counts[1]
+    some = 0
     for x in range(G):
-        t = 0
+        t = np.int64(0)
         for y in range(x * r, x * r + r):
-            c = cell[y]
-            if c:
-                t += c
-                K += 1
-                if hk[c] == 0:
-                    vk[n_cell] = c
-                    n_cell += 1
-                hk[c] += 1
-                cell[y] = 0
-        if t == 0 and ess < 0.0:
-            continue
-        if hj[t] == 0:
-            vj[n_conf] = t
-            n_conf += 1
-        hj[t] += 1
+            c = np.int64(cell[y])
+            if c > 0:
+                n_jk[some] = c
+                some += 1
+            t += c
+            cell[y] = 0
+        n_j[x] = t
+    s = likelihood(n_jk[:some], n_j[:G], qf, r, ess, kept, turn, terms) + prior
     if kind == 1:
-        _sort_prefix(vk, n_cell)
-        _sort_prefix(vj, n_conf)
-        lik = 0.0
-        for x in range(n_cell):
-            c = vk[x]
-            lik += hk[c] * c * math.log(c)
-            hk[c] = 0
-        for x in range(n_conf):
-            t = vj[x]
-            lik -= hj[t] * t * math.log(t)
-            hj[t] = 0
-        s = lik - per * qf * (r - 1) + prior
-        return (s if math.isfinite(s) else np.nan), K
-    a_j = ess / qf if ess > 0.0 else ess
-    a_jk = ess / (qf * r) if ess > 0.0 else ess / r
-    lik = _lik_at(
-        hist,
-        n_cell,
-        n_conf,
-        a_j,
-        a_jk,
-        _lg_row(keys, n_keys, a_j) if ess > 0.0 else -1,
-        _lg_row(keys, n_keys, a_jk) if ess > 0.0 else -1,
-        table,
-    )
-    s = lik + prior
-    return (s if math.isfinite(s) else np.nan), K
+        s -= per * qf * (r - 1)
+    return (s if math.isfinite(s) else np.nan), some
 
 
 @njit(cache=True, nogil=True)
@@ -249,14 +208,15 @@ def _all_scores(
         ids = np.full(n * mc, -1, dtype=np.int16)
         made = np.zeros(n, dtype=np.int32)
         cell = np.zeros(n * r, dtype=np.int16)
-        hist = np.zeros((4, n + 1), dtype=np.int64)
-        keys = np.zeros(256)
-        n_keys = np.zeros(1, dtype=np.int64)
-        table = np.full((256, min(n + 1, 512)), np.nan)
+        counts = np.zeros((2, n + 1), dtype=np.int64)
+        # The terms of the likelihood under the priors used last.
+        kept = np.full(256, np.nan)
+        turn = np.zeros(1, dtype=np.int64)
+        terms = np.full((256, min(n + 2, 512), 2), np.nan)
         # Base set of the chunk, built along a chain of its subsets that only serves the bound.
         for i in range(n):
             cell[child[i]] += 1
-        s, K = _score(1, r, 1.0, ess, priors[0], cell, hist, keys, n_keys, table, kind, per)
+        s, K = _score(1, r, 1.0, ess, priors[0], cell, counts, kept, turn, terms, kind, per)
         best = s
         G = 1
         cur = 0
@@ -270,7 +230,7 @@ def _all_scores(
                 size += 1
                 qb = _qf(base & ((1 << (b + 1)) - 1), cards, m)
                 s, K = _score(
-                    G, r, qb, ess, priors[size], cell, hist, keys, n_keys, table, kind, per
+                    G, r, qb, ess, priors[size], cell, counts, kept, turn, terms, kind, per
                 )
                 best = max(best, s)
                 if _bound(kind, K, log_r, qb, cmin, per, r, priors[size + 1]) < best - tol:
@@ -298,7 +258,7 @@ def _all_scores(
             S = masks[depth] | (1 << j)
             k = size + depth + 1
             qs = _qf(S, cards, m)
-            s, K = _score(Gn, r, qs, ess, priors[k], cell, hist, keys, n_keys, table, kind, per)
+            s, K = _score(Gn, r, qs, ess, priors[k], cell, counts, kept, turn, terms, kind, per)
             out[S] = s
             cnt += 1
             bd = max(bests[depth], s)
@@ -400,29 +360,58 @@ def counted(score: Any, m: int) -> _Counted | None:
 
 
 def gaussian_parts(
-    score: _GaussianScore, v: int
+    score: _GaussianScore, v: int, others: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
-    """Return the matrix of `score` over the other variables then `v`, coefficients and floor."""
+    """Return the matrix of `score` over `others` then `v`, coefficients and floor."""
     M, a, b, c = score._exact_parts()
-    idx = [u for u in range(score.n_vars) if u != v] + [v]
+    idx = [*others.tolist(), v]
     return np.ascontiguousarray(M[np.ix_(idx, idx)]), a, b, c, score._floor(v)
 
 
+def possible_parents(p: int, v: int, knowledge: Constraints | None) -> np.ndarray:
+    """Return the variables that may be parents of ``v`` among ``p``, in increasing order."""
+    can = np.ones(p, dtype=np.bool_) if knowledge is None else knowledge.may[:, v].copy()
+    can[v] = False
+    return np.flatnonzero(can).astype(np.int64)
+
+
+def over_all(masks: np.ndarray, others: np.ndarray, v: int) -> np.ndarray:
+    """Return bitmasks over ``others`` as bitmasks over every variable but ``v``."""
+    out = np.zeros_like(masks)
+    for b, u in enumerate(others.tolist()):
+        out |= ((masks >> b) & 1) << (u - (u > v))
+    return out
+
+
+def required_first(
+    masks: np.ndarray, scores: np.ndarray, others: np.ndarray, v: int, knowledge: Constraints
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return scores that put the sets with more of the required parents first.
+
+    Also how many each set has, and the weight of one: more than the difference
+    between any two scores.
+    """
+    count = np.zeros(masks.shape[0], dtype=np.int64)
+    for b in np.flatnonzero(knowledge.must[others, v]).tolist():
+        count += (masks >> b) & 1
+    finite = scores[np.isfinite(scores)]
+    weight = 1.0 + float(finite.max() - finite.min()) if finite.size else 1.0
+    return scores + weight * count, count, weight
+
+
 def walk_parent_sets(
-    score: Any, v: int, max_size: int, prune: bool, tol: float = 1e-6
+    score: Any, v: int, others: np.ndarray, max_size: int, prune: bool, tol: float = 1e-6
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Score the parent sets of ``v`` of at most ``max_size`` variables, depth first.
+    """Score the parent sets of ``v`` of at most ``max_size`` of the variables ``others``.
 
     The scores are any score's (see :func:`~causalbase.scores._compiled.engine_of`),
     a :class:`~causalbase.scores.FamilyScore`'s without its cache. Returns the
-    sets scored, as bitmasks over the other variables in increasing order, and
+    sets scored, depth first, as bitmasks over ``others``, and
     their scores, with ``-inf`` for a score that is not finite. With ``prune``
     the supersets of a set are left out when the score's ``_superset_bound``
     for it is below the best score along its chain of subsets, by more than
     ``tol``.
     """
-    p = int(score.n_vars)
-    others = np.array([u for u in range(p) if u != v], dtype=np.int64)
     m = len(others)
     size = min(max_size, m)
     family = isinstance(score, FamilyScore)
@@ -459,10 +448,11 @@ def parent_set_scores(
     high: int = 8,
     tol: float = 1e-6,
     prune: bool = True,
+    others: np.ndarray | None = None,
 ) -> tuple[np.ndarray, int]:
-    """Local score of ``v`` given every subset of the other variables.
+    """Local score of ``v`` given every subset of ``others``, all the others by default.
 
-    Bit ``b`` of the index stands for the ``b``-th other variable in
+    Bit ``b`` of the index stands for the ``b``-th of them, which are in
     increasing order. Sets that the superset bound proves useless are
     ``-inf`` (all sets are scored when ``prune`` is false). Returns the scores
     and the number of sets actually scored. BDeu (a
@@ -472,13 +462,14 @@ def parent_set_scores(
     :func:`walk_parent_sets`. A score uses as many threads as its ``n_jobs``.
     """
     score = engine_of(score)
-    m = int(score.n_vars) - 1
+    if others is None:
+        others = possible_parents(int(score.n_vars), v, None)
+    m = len(others)
     out = np.full(1 << m, -np.inf)
     with numba_threads(_threads_of(score)):
         found = counted(score, m)
         if found is not None:
             data = found.data
-            others = np.array([u for u in range(m + 1) if u != v], dtype=np.int64)
             values = np.asarray(data.values)
             done = _all_scores(
                 np.ascontiguousarray(values[:, others].T.astype(np.uint8)),
@@ -495,14 +486,13 @@ def parent_set_scores(
             )
             return out, int(done.sum())
         if isinstance(score, _GaussianScore):
-            M, a, b, c, floor = gaussian_parts(score, v)
-            others = np.array([u for u in range(m + 1) if u != v], dtype=np.int64)
+            M, a, b, c, floor = gaussian_parts(score, v, others)
             bounds = np.array(
                 [score._superset_bound(v, others[:k]) if prune else np.inf for k in range(m + 1)]
             )
             done = gaussian_all_scores(M, a, b, c, floor, min(high, m), bounds, tol, out)
             return out, int(done.sum())
-    masks, values = walk_parent_sets(score, v, m, prune, tol)
+    masks, values = walk_parent_sets(score, v, others, m, prune, tol)
     out[masks] = values
     return out, len(masks)
 
@@ -549,7 +539,9 @@ def _order_dp(
     return F[size - 1], sink
 
 
-def _dp_search(score: Any, prune: bool, verbose: bool) -> SearchResult:
+def _dp_search(
+    score: Any, prune: bool, verbose: bool, knowledge: Constraints | None
+) -> SearchResult:
     """Find the optimal DAG for the local score of ``score`` by dynamic programming."""
     p = int(score.n_vars)
     m = p - 1
@@ -558,20 +550,40 @@ def _dp_search(score: Any, prune: bool, verbose: bool) -> SearchResult:
     cand_scores: list[np.ndarray]
     n_scored: list[int]
     cand_masks, cand_scores, n_scored = [], [], []
+    # How many of its required parents each candidate has, and the weight of one.
+    counts: list[Any] = [0] * p
+    weights = [0.0] * p
     for v in range(p):
         tv = time.perf_counter()
-        scores, done = parent_set_scores(score, v, prune=prune)
-        masks, sc = prune_candidates(scores, m)
+        others = possible_parents(p, v, knowledge)
+        required = knowledge is not None and bool(knowledge.must[others, v].any())
+        # The bound of a set says nothing of the required parents its supersets have.
+        scores, done = parent_set_scores(score, v, prune=prune and not required, others=others)
+        if required:
+            every = np.arange(scores.shape[0], dtype=np.int64)
+            first, count, weights[v] = required_first(every, scores, others, v, knowledge)  # type: ignore[arg-type]
+            masks, _ = prune_candidates(first, len(others))
+            sc, counts[v] = scores[masks], count[masks]
+            del every, first, count
+        else:
+            masks, sc = prune_candidates(scores, len(others))
         del scores
+        if knowledge is not None:
+            masks = over_all(masks, others, v)
         cand_masks.append(masks)
         cand_scores.append(sc)
         n_scored.append(done)
         if verbose:
             print(
-                f"  var {v}: scored {done} of {1 << m} sets, {len(masks)} candidates, "
+                f"  var {v}: scored {done} of {1 << len(others)} sets, {len(masks)} candidates, "
                 f"{time.perf_counter() - tv:.1f}s",
                 flush=True,
             )
+    # An optimal network has every required edge if each weighs more than all the scores.
+    weight = sum(weights)
+    own = cand_scores
+    if weight > 0.0:
+        cand_scores = [sc + weight * count for sc, count in zip(own, counts, strict=True)]
     n_max = max(len(c) for c in cand_masks)
     dtype = np.uint16 if n_max < 2**16 else np.uint32
     idx_tables = np.zeros((p, 1 << m), dtype=dtype)
@@ -585,14 +597,17 @@ def _dp_search(score: Any, prune: bool, verbose: bool) -> SearchResult:
     parents: list[Any] = [None] * p
 
     W = (1 << p) - 1
+    total = 0.0
     while W:
         v = int(sink[W])
         U = W ^ (1 << v)
         Uc = ((U >> (v + 1)) << v) | (U & ((1 << v) - 1))
         mask = int(cand_masks[v][idx_tables[v, Uc]])
+        total += float(own[v][idx_tables[v, Uc]])
         parents[v] = sorted(b if b < v else b + 1 for b in range(m) if (mask >> b) & 1)
         W = U
     del idx_tables, sink
+    best = total if weight > 0.0 else float(best)
     dag = DAG.from_edges(p, [(u, v) for v in range(p) for u in parents[v]])
     sizes = [max(bin(int(x)).count("1") for x in c) for c in cand_masks]
     info = {
@@ -603,7 +618,7 @@ def _dp_search(score: Any, prune: bool, verbose: bool) -> SearchResult:
         "time_dp": t2 - t1,
         "max_candidate_size": sizes,
     }
-    return SearchResult(dag, float(best), 0, [(t2 - t0, 0, float(best))], info)
+    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge)
 
 
 def exact_search(
@@ -614,6 +629,7 @@ def exact_search(
     time_limit: float | None = None,
     prune: bool = True,
     verbose: bool = False,
+    knowledge: Knowledge | Constraints | None = None,
 ) -> SearchResult:
     """Find the network of highest score, or the best one under a parent limit.
 
@@ -648,6 +664,10 @@ def exact_search(
         so it scores every set either way.
     verbose : bool, default=False
         Print progress per variable, and SCIP's log.
+    knowledge : Knowledge, optional
+        What is known of the graph: the network found is the best of those that
+        agree with it. Arcs ruled out make the search faster, since the parent
+        sets with them are not scored.
 
     Returns
     -------
@@ -666,7 +686,7 @@ def exact_search(
     ------
     ValueError
         If `max_parents` is out of range, or, with `max_parents`, there are
-        more than 64 variables.
+        more than 64 variables or no network agrees with `knowledge`.
 
     Examples
     --------
@@ -682,9 +702,10 @@ def exact_search(
     ):
         raise ValueError(f"max_parents must be a non-negative integer or None, got {max_parents!r}")
     check_time_limit(time_limit)
+    known = constraints_on(knowledge, score)
     engine = engine_of(score)
     if max_parents is None:
-        return _dp_search(engine, prune, verbose)
+        return _dp_search(engine, prune, verbose, known)
     from causalbase.exact.ilp import _ilp_search
 
-    return _ilp_search(engine, int(max_parents), initial_order, time_limit, verbose)
+    return _ilp_search(engine, int(max_parents), initial_order, time_limit, verbose, known)

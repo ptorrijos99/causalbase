@@ -14,7 +14,7 @@ from causalbase.constraint import _kernels as kernels
 from causalbase.data import ContinuousDataset, as_continuous, as_discrete
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
     import numpy.typing as npt
     import pandas as pd
@@ -87,8 +87,12 @@ def _level_outputs(n_pairs: int, depth: int, width: int) -> Level:
     )
 
 
-def _run_parallel(kernel: Callable[..., Any], threads: int, *args: Any) -> None:
+def _run_level(name: Literal["fisher", "discrete"], threads: int, *args: Any) -> None:
     """Run a level kernel on `threads` threads, handing out pairs a few at a time."""
+    if threads == 1:
+        getattr(kernels, f"{name}_level")(*args)
+        return
+    kernel = getattr(kernels, f"{name}_level_parallel")
     with numba_threads(threads):
         previous = numba.set_parallel_chunksize(_CHUNK)
         try:
@@ -170,7 +174,7 @@ class CITest:
         a p-value above `alpha`, the first such subset, which positions of the
         candidates belong to at least one, and the number of tests run.
         """
-        width = max(int(deg.max(initial=0)) - 1, 0)
+        width = int(deg.max(initial=0))
         found, first, used, n_tests = _level_outputs(len(xs), depth, width)
         for t, (x, y) in enumerate(zip(xs.tolist(), ys.tolist(), strict=True)):
             cand = [v for v in nbr[x, : deg[x]].tolist() if v != y]
@@ -272,10 +276,10 @@ class FisherZ(CITest):
         depth: int,
         alpha: float,
     ) -> Level:
-        width = max(int(deg.max(initial=0)) - 1, 0)
+        width = int(deg.max(initial=0))
         out = _level_outputs(len(xs), depth, width)
-        _run_parallel(
-            kernels.fisher_level,
+        _run_level(
+            "fisher",
             self._threads,
             self.correlation,
             self.n_rows,
@@ -349,10 +353,10 @@ class ChiSquare(CITest):
         depth: int,
         alpha: float,
     ) -> Level:
-        width = max(int(deg.max(initial=0)) - 1, 0)
+        width = int(deg.max(initial=0))
         out = _level_outputs(len(xs), depth, width)
-        _run_parallel(
-            kernels.discrete_level,
+        _run_level(
+            "discrete",
             self._threads,
             self.codes,
             self.cardinalities,

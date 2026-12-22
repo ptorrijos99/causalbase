@@ -15,6 +15,10 @@ Nine estimators cover the common cases:
   tests, and :class:`CDNOD` from data whose causal mechanisms change between
   domains, sites or over time.
 
+All of them take what is known beforehand (arcs, forbidden arcs, an order in
+time) as a :class:`Knowledge`. :class:`Bootstrap` learns with any of them from
+many resamples of the data and counts how often each edge comes back.
+
 Each score-based estimator takes any of the five scores by name
 (``criterion``): BDeu, BDs or BIC on discrete data, the Gaussian BIC or BGe on
 continuous data. All of them follow scikit-learn's conventions:
@@ -25,6 +29,9 @@ subpackage; PC and CD-NOD take a conditional independence test instead, from
 :mod:`causalbase.constraint`, and :mod:`causalbase.plot` draws what they learn. Federated
 learning over data held by several sites lives in the ``fedcausal`` package,
 which builds on this one.
+
+The kernels are compiled the first time each is used, which :func:`compile_kernels`
+(or ``python -m causalbase compile``) does for all at once.
 """
 
 from __future__ import annotations
@@ -33,11 +40,14 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from causalbase._compile import compile_kernels
     from causalbase.constraint import CDNOD, PC
     from causalbase.exact import ExactSearch
     from causalbase.graph import DAG, PDAG
+    from causalbase.knowledge import Knowledge
     from causalbase.lingam import RCD
     from causalbase.order import FLOP, OrderSearch
+    from causalbase.resampling import Bootstrap
     from causalbase.search import GES, XGES, HillClimbing
 
 __version__ = "0.3.0"
@@ -51,10 +61,13 @@ __all__ = [
     "PDAG",
     "RCD",
     "XGES",
+    "Bootstrap",
     "ExactSearch",
     "HillClimbing",
+    "Knowledge",
     "OrderSearch",
     "__version__",
+    "compile_kernels",
 ]
 
 # Imported on first use, so that a subpackage (causalbase.graph, say) loads
@@ -62,6 +75,7 @@ __all__ = [
 _HOMES = {
     "DAG": "causalbase.graph",
     "PDAG": "causalbase.graph",
+    "Knowledge": "causalbase.knowledge",
     "GES": "causalbase.search",
     "XGES": "causalbase.search",
     "HillClimbing": "causalbase.search",
@@ -69,8 +83,10 @@ _HOMES = {
     "FLOP": "causalbase.order",
     "ExactSearch": "causalbase.exact",
     "RCD": "causalbase.lingam",
+    "Bootstrap": "causalbase.resampling",
     "PC": "causalbase.constraint",
     "CDNOD": "causalbase.constraint",
+    "compile_kernels": "causalbase._compile",
 }
 
 

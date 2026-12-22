@@ -1,0 +1,83 @@
+"""Compiling every kernel at once, and the notice when one compiles on the fly."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+FITS = textwrap.dedent(
+    """
+    import sys
+    import numpy as np
+    import numba.core.event as event
+
+    compiled = []
+
+    class Listener(event.Listener):
+        def on_start(self, e):
+            compiled.append(e.data["dispatcher"].py_func.__qualname__)
+        def on_end(self, e):
+            pass
+
+    event.register("numba:compile", Listener())
+
+    import causalbase as cb
+    from causalbase.datasets import load_asia
+    from causalbase.metrics import fsim, shd, sid
+
+    asia = load_asia()
+    x = np.random.default_rng(0).normal(size=(300, 8))
+    x[:, 3] += x[:, 0] + x[:, 1]
+    known = cb.Knowledge(tiers=[[0, 1], [2, 3]], required_arcs=[(0, 3)], required=[(4, 5)])
+    orders = dict(max_iter=1, time_limit=None, random_state=0)
+    for knowledge in (None, known):
+        for criterion in ("bdeu", "bds", "bic", "gaussian_bic", "bge"):
+            data = asia.data if criterion in ("bdeu", "bds", "bic") else x
+            for cls, options in (
+                (cb.GES, {}), (cb.XGES, {}), (cb.HillClimbing, {}), (cb.OrderSearch, orders),
+                (cb.FLOP, orders), (cb.ExactSearch, {}), (cb.GES, {"n_jobs": 2}),
+            ):
+                cls(criterion, knowledge=knowledge, **options).fit(data)
+        for test, data in (("chisq", asia.data), ("gsq", asia.data), ("fisherz", x)):
+            for n_jobs in (1, 2):
+                cb.PC(test=test, n_jobs=n_jobs, knowledge=knowledge).fit(data)
+        cb.RCD(knowledge=knowledge).fit(x)
+    learned = cb.GES().fit(asia.data)
+    shd(learned.cpdag_, asia.truth), sid(asia.truth, learned.dag_), fsim(asia.truth, learned.dag_)
+    print(sorted(set(compiled)))
+    """
+)
+
+
+def _python(code: list[str], cache: object) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "NUMBA_CACHE_DIR": str(cache)}
+    return subprocess.run(
+        [sys.executable, *code], capture_output=True, text=True, env=env, timeout=900, check=True
+    )
+
+
+def test_after_the_command_nothing_is_left_to_compile(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    said = _python(["-m", "causalbase", "compile", "-j", "4"], tmp_path)
+    assert "Done in" in said.stdout and "is compiling" not in said.stderr
+    done = _python(["-c", FITS], tmp_path)
+    assert done.stdout.strip() == "[]"
+    assert "is compiling" not in done.stderr
+
+
+def test_a_fit_that_compiles_says_so_once(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    code = "import causalbase as cb, numpy as np; cb.PC().fit(np.random.normal(size=(50, 4)))"
+    fast = "import causalbase._numba as n; n.notice.after = 0.01; "
+    said = _python(["-c", fast + code + "; cb.PC(n_jobs=2).fit(np.eye(9))"], tmp_path)
+    assert said.stderr.count("python -m causalbase compile") == 1
+    assert "compile" not in _python(["-c", fast + code], tmp_path).stderr
+
+
+def test_the_jobs_are_checked() -> None:
+    from causalbase import compile_kernels
+
+    with pytest.raises(ValueError, match="n_jobs"):
+        compile_kernels(0)

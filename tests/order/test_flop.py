@@ -18,6 +18,7 @@ def alarm_small():
 def test_flop_returns_a_dag_that_follows_its_order_and_scores_what_it_claims(alarm_small):
     ds = alarm_small
     fast = BDeuScore(ds, prior="tetrad")
+    flop(fast, list(range(ds.n_vars)), random_state=0, max_iter=0)  # compiles the kernels
     t0 = time.perf_counter()
     res = flop(fast, list(range(ds.n_vars)), random_state=0, time_limit=3.0)
     assert time.perf_counter() - t0 < 3.0 + 2.0

@@ -198,8 +198,6 @@ class DiscreteDataset:
             If two columns share a name, a column has missing values, or a
             value is outside `categories`.
         """
-        import pandas as pd
-
         names = [str(c) for c in df.columns]
         _check_unique_names(names)
         values = np.empty((len(df), len(names)), dtype=np.int32)
@@ -208,15 +206,13 @@ class DiscreteDataset:
             series = df[col]
             if bool(series.isna().any()):
                 raise ValueError(f"column {col!r} has missing values")
-            labels = series.astype(str)
-            col_levels = (
-                sorted(labels.unique().tolist()) if categories is None else list(categories[j])
-            )
-            codes = pd.Categorical(labels, categories=col_levels).codes
-            if bool((codes < 0).any()):
-                unknown = sorted(set(labels) - set(col_levels))
+            index, labels = _labels(series)
+            col_levels = sorted(set(labels)) if categories is None else list(categories[j])
+            code = {level: i for i, level in enumerate(col_levels)}
+            unknown = sorted(set(labels) - code.keys())
+            if unknown:
                 raise ValueError(f"column {col!r} has values outside its levels: {unknown}")
-            values[:, j] = codes
+            values[:, j] = np.array([code[label] for label in labels], dtype=np.int32)[index]
             levels.append(col_levels)
         return cls(values, np.array([len(lv) for lv in levels]), names, levels)
 
@@ -270,6 +266,21 @@ class DiscreteDataset:
 
     def __repr__(self) -> str:
         return f"DiscreteDataset(n_rows={self.n_rows}, n_vars={self.n_vars}, names={self.names!r})"
+
+
+def _labels(series: pd.Series[Any]) -> tuple[npt.NDArray[np.intp], list[str]]:
+    """Return the text of the distinct values of a column, and which one each row has.
+
+    Only the distinct values are turned into text. A column of objects may hold
+    values that are equal but read differently (``1`` and ``True``), so its
+    values are turned into text first unless they are all strings.
+    """
+    import pandas as pd
+
+    if series.dtype == object and pd.api.types.infer_dtype(series) != "string":
+        series = series.astype(str)
+    index, distinct = pd.factorize(series)
+    return index, [str(v) for v in pd.Series(distinct).astype(str)]
 
 
 def _as_frame(X: pd.DataFrame | npt.ArrayLike) -> pd.DataFrame:

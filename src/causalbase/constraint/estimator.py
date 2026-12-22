@@ -11,8 +11,10 @@ from causalbase._base import Estimator, is_frame, named_adjacency
 from causalbase._validation import check_n_jobs
 from causalbase.constraint.citest import CI_TESTS, make_ci_test
 from causalbase.constraint.pc import _check_args, cdnod, pc
-from causalbase.data import ContinuousDataset, DiscreteDataset, as_continuous, as_discrete
+from causalbase.data import ContinuousDataset, DiscreteDataset
+from causalbase.data._kind import read_categories, read_numbers
 from causalbase.graph import PDAG
+from causalbase.knowledge import constraints_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from causalbase.constraint.pc import PCResult
     from causalbase.data.dataset import DiscreteLike
     from causalbase.graph import DAG
+    from causalbase.knowledge import Knowledge
 
 __all__ = ["CDNOD", "PC"]
 
@@ -39,7 +42,7 @@ def _check(alpha: object, test: object, max_cond_size: object, n_jobs: object) -
 def _encode(
     test: TestName, X: DiscreteLike | ContinuousDataset | npt.ArrayLike
 ) -> DiscreteDataset | ContinuousDataset:
-    data = as_continuous(X) if test == "fisherz" else as_discrete(X)  # type: ignore[arg-type]
+    data = read_numbers(X) if test == "fisherz" else read_categories(X)
     if data.n_rows == 0:
         raise ValueError("X has no rows")
     return data
@@ -58,6 +61,7 @@ class _ConstraintEstimator(Estimator):
     test: TestName
     max_cond_size: int | None
     n_jobs: int
+    knowledge: Knowledge | None
 
     cpdag_: PDAG
     feature_names_in_: npt.NDArray[np.object_]
@@ -95,6 +99,9 @@ class PC(_ConstraintEstimator):
     n_jobs : int, default=1
         Threads that test the pairs of a level of the skeleton search; -1 is
         every thread numba has. The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
 
     Attributes
     ----------
@@ -162,11 +169,13 @@ class PC(_ConstraintEstimator):
         test: TestName = "fisherz",
         max_cond_size: int | None = None,
         n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
     ) -> None:
         self.alpha = alpha
         self.test = test
         self.max_cond_size = max_cond_size
         self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
     def fit(self, X: DiscreteLike | ContinuousDataset | npt.ArrayLike, y: None = None) -> Self:
         """Learn the structure of `X`.
@@ -186,11 +195,14 @@ class PC(_ConstraintEstimator):
         Raises
         ------
         ValueError
-            If `X` has no rows or a hyperparameter is out of range.
+            If `X` has no rows, a hyperparameter is out of range, or no graph
+            agrees with `knowledge`.
         """
         _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
         data = _encode(self.test, X)
-        result = pc(make_ci_test(self.test, data, self.n_jobs), self.alpha, self.max_cond_size)
+        test = make_ci_test(self.test, data, self.n_jobs)
+        known = constraints_of(self.knowledge, data.n_vars, data.names)
+        result = pc(test, self.alpha, self.max_cond_size, known)
         self.cpdag_ = result.cpdag
         self.dag_: DAG | None = result.dag
         self.sepsets_ = _named_sepsets(result, data.names)
@@ -225,6 +237,9 @@ class CDNOD(_ConstraintEstimator):
     n_jobs : int, default=1
         Threads that test the pairs of a level of the skeleton search; -1 is
         every thread numba has. The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
 
     Attributes
     ----------
@@ -288,11 +303,13 @@ class CDNOD(_ConstraintEstimator):
         test: TestName = "fisherz",
         max_cond_size: int | None = None,
         n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
     ) -> None:
         self.alpha = alpha
         self.test = test
         self.max_cond_size = max_cond_size
         self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
     def fit(
         self,
@@ -322,7 +339,8 @@ class CDNOD(_ConstraintEstimator):
         ------
         ValueError
             If `X` has no rows, `c` does not have one value per row or names
-            no column, or a hyperparameter is out of range.
+            no column, a hyperparameter is out of range, or no graph agrees
+            with `knowledge`.
         """
         _check(self.alpha, self.test, self.max_cond_size, self.n_jobs)
         X, context, name = _split_context(X, c)
@@ -335,7 +353,7 @@ class CDNOD(_ConstraintEstimator):
                 name += "_"
         augmented = _augment(data, context, name)
         test = make_ci_test(self.test, augmented, self.n_jobs)
-        result = cdnod(test, -1, self.alpha, self.max_cond_size)
+        result = cdnod(test, -1, self.alpha, self.max_cond_size, self.knowledge)
 
         n = data.n_vars
         cpdag = PDAG(n)

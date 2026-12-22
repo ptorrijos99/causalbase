@@ -77,7 +77,7 @@ def test_complete_marks_gives_the_reference_cpdag() -> None:
         pairs, ok = k.complete_marks(got, nbr, deg)
         assert ok
         assert np.array_equal(got, want)
-        assert np.array_equal(pairs, ref.changed_pairs(pdag, want))
+        assert sorted(pairs.tolist()) == ref.changed_pairs(pdag, want).tolist()
 
 
 def test_complete_marks_on_arbitrary_pdags_matches_the_reference() -> None:
@@ -95,25 +95,10 @@ def test_complete_marks_on_arbitrary_pdags_matches_the_reference() -> None:
         if ok:
             want = np.asarray(ref.cpdag_of_dag(dag), dtype=np.uint8)
             assert np.array_equal(got, want)
-            assert np.array_equal(pairs, ref.changed_pairs(adj, want))
+            assert sorted(pairs.tolist()) == ref.changed_pairs(adj, want).tolist()
         else:
             assert np.array_equal(got, adj)
             assert len(pairs) == 0
-
-
-def test_reach_over_lists_matches_the_reference() -> None:
-    for seed in range(30):
-        rng = np.random.default_rng(500 + seed)
-        n = int(rng.integers(2, 40))
-        pdag = _partly_oriented(_random_dag(n, float(rng.uniform(0.05, 0.3)), rng), rng)
-        nbr, deg = _neighbour_lists(pdag, rng)
-        indptr = np.zeros(n + 1, dtype=np.int32)
-        indptr[1:] = np.cumsum(pdag.sum(axis=1))
-        indices = np.nonzero(pdag)[1].astype(np.int32)
-        for source in range(n):
-            avoid = rng.choice(n, size=int(rng.integers(0, 4)), replace=False).astype(np.int32)
-            got = k.semidirected_reach_lists(pdag, nbr, deg, source, avoid)
-            assert np.array_equal(got, ref.semidirected_reach(indptr, indices, source, avoid))
 
 
 def test_link_and_unlink_edit_the_lists() -> None:

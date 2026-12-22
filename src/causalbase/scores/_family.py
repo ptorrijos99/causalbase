@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -95,6 +95,8 @@ class FamilyScore:
         # What an Insert compares: every extension of one family by one more
         # parent, an array per family indexed by the new parent.
         self._rows: dict[int, npt.NDArray[np.float64]] = {}
+        # The families the compiled searches keep (causalbase.scores._families).
+        self._tables: Any = None
 
     def compute_family(self, node: int, parents: npt.NDArray[np.int64]) -> float:
         """Return the score of `node` given the sorted `parents`, without the prior.

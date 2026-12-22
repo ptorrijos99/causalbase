@@ -16,6 +16,7 @@ ablations, the kick, the acceptance rule and the polish can each be changed
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from collections.abc import Sequence
@@ -26,6 +27,8 @@ import numpy as np
 from causalbase._validation import check_count, check_time_limit, resolve_seed
 from causalbase.data import ContinuousDataset, DiscreteDataset
 from causalbase.graph import DAG
+from causalbase.graph.cpdag import dag_to_cpdag
+from causalbase.knowledge import constraints_on
 from causalbase.order.evaluator import OrderScorer
 from causalbase.order.insertion import InsertionSearch
 from causalbase.order.pairs import pair_polish
@@ -33,6 +36,7 @@ from causalbase.scores._compiled import engine_of
 from causalbase.search import SearchResult, ges, xges
 
 if TYPE_CHECKING:
+    from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import FamilyScore
 
 __all__ = ["Accept", "Kick", "Polish", "order_search"]
@@ -60,31 +64,40 @@ def _check_options(polish: str, kick: str, accept: str) -> None:
         raise ValueError(f"accept must be 'ties' or 'strict', got {accept!r}")
 
 
-def _polish(kind: Polish, score: FamilyScore, dag: DAG) -> DAG:
+def _polish(kind: Polish, score: FamilyScore, dag: DAG, knowledge: Constraints | None) -> DAG:
     if kind == "none":
         return dag
     if kind == "ges":
-        return ges(score, initial_graph=dag).dag
-    return xges(score, initial_graph=dag, extended=True).dag
+        return ges(score, initial_graph=dag, knowledge=knowledge).dag
+    return xges(score, initial_graph=dag, extended=True, knowledge=knowledge).dag
 
 
-def ges_order(score: FamilyScore, kind: Literal["ges", "xges"] = "ges") -> list[int]:
+def ges_order(
+    score: FamilyScore,
+    kind: Literal["ges", "xges"] = "ges",
+    knowledge: Constraints | None = None,
+) -> list[int]:
     """Return a topological order of the network GES (or XGES) learns with `score`."""
     search = ges if kind == "ges" else xges
-    return [int(v) for v in search(score).dag.topological_order()]
+    return [int(v) for v in search(score, knowledge=knowledge).dag.topological_order()]
 
 
-def start_order(score: FamilyScore, initial_order: Sequence[int] | None) -> list[int]:
+def start_order(
+    score: FamilyScore,
+    initial_order: Sequence[int] | None,
+    knowledge: Constraints | None = None,
+) -> list[int]:
     """Return `initial_order` as a list, or GES's order when it is None.
 
-    Raises ValueError unless the order holds every variable once.
+    With `knowledge`, the closest order that respects it. Raises ValueError
+    unless the order holds every variable once.
     """
     if initial_order is None:
-        return ges_order(score)
+        initial_order = ges_order(score, knowledge=knowledge)
     out = [int(v) for v in initial_order]
     if sorted(out) != list(range(score.n_vars)):
         raise ValueError(f"initial_order must be a permutation of range({score.n_vars})")
-    return out
+    return out if knowledge is None else knowledge.order(out)
 
 
 def random_topological(parents: Sequence[Sequence[int]], rng: np.random.Generator) -> list[int]:
@@ -141,6 +154,8 @@ class PolishedILS:
         Whether a local search that scores as well as the best replaces it
         (``"ties"``, so plateaus are crossed) or only one that scores better
         (``"strict"``).
+    knowledge : Constraints, optional
+        What is known of the graph.
     """
 
     def __init__(
@@ -153,6 +168,7 @@ class PolishedILS:
         polish: Polish = "xges",
         kick: Kick = "mixed",
         accept: Accept = "ties",
+        knowledge: Constraints | None = None,
     ) -> None:
         _check_options(polish, kick, accept)
         self.polish: Polish = polish
@@ -170,11 +186,27 @@ class PolishedILS:
         view = getattr(family, "_search_view", None)
         self._view = view() if view is not None else family
         self._engine = engine_of(family)
-        self.search = InsertionSearch(scorer)
+        self.knowledge = knowledge
+        self.search = InsertionSearch(scorer, knowledge)
         self.n = scorer.n_vars
         self.n_swaps = n_swaps if n_swaps is not None else max(1, math.ceil(math.log(self.n)))
         self.n_pair_candidates = n_pair_candidates
         self.rng = np.random.default_rng(resolve_seed(random_state))
+        self._polished: dict[bytes, DAG] = {}
+
+    def _polish(self, dag: DAG) -> DAG:
+        """Return the polish of `dag`, which depends only on its equivalence class.
+
+        Many local searches end in a class already polished, so each is polished once.
+        """
+        if self.polish == "none":
+            return dag
+        cells = np.packbits(dag_to_cpdag(dag).adjacency())
+        key = hashlib.blake2b(cells.tobytes(), digest_size=16).digest()
+        found = self._polished.get(key)
+        if found is None:
+            found = self._polished[key] = _polish(self.polish, self._view, dag, self.knowledge)
+        return found
 
     def _score(self, dag: DAG) -> float:
         engine = self._engine
@@ -183,13 +215,13 @@ class PolishedILS:
     def _local(self, order: Sequence[int], deadline: float | None) -> tuple[list[int], DAG, float]:
         """Return the local optimum's order, its (polished) network and that network's score."""
         order, _ = self.search.run(order, self.rng, deadline=deadline)
-        ps = self.scorer.score(order).parents
+        ps = self.search.parents
         dag = DAG.from_edges(self.n, [(u, v) for v in range(self.n) for u in ps[v]])
-        dag = _polish(self.polish, self._view, dag)
+        dag = self._polish(dag)
         if self.n_pair_candidates > 0:
-            dag, gain, _ = pair_polish(self._family, dag, self.n_pair_candidates)
+            dag, gain, _ = pair_polish(self._family, dag, self.n_pair_candidates, self.knowledge)
             if gain > 1e-9:
-                dag = _polish(self.polish, self._view, dag)
+                dag = self._polish(dag)
         return list(order), dag, self._score(dag)
 
     def _transpose(self, order: list[int]) -> list[int]:
@@ -214,7 +246,12 @@ class PolishedILS:
             ``"topo"``: a random topological order of `dag`. ``"swaps"``:
             `order` with ``n_swaps`` random transpositions. ``"mixed"``: a
             random topological order of `dag`, half the time transposed too.
+            With knowledge, the closest order that respects it.
         """
+        out = self._kick(dag, order)
+        return out if self.knowledge is None else self.knowledge.order(out)
+
+    def _kick(self, dag: DAG, order: Sequence[int]) -> list[int]:
         if self.kick_kind == "swaps":
             return self._transpose(list(order))
         out = random_topological([sorted(dag.parents(v)) for v in range(self.n)], self.rng)
@@ -252,7 +289,9 @@ class PolishedILS:
                 if score > best_score + 1e-9:
                     trace.append((time.perf_counter() - t0, iterations, score))
                 best_order, best, best_score = cand_order, cand, score
-        return SearchResult(best, best_score, iterations, trace, {"accepted": accepted})
+        return SearchResult(
+            best, best_score, iterations, trace, {"accepted": accepted}, self.knowledge
+        )
 
 
 def order_search(
@@ -269,6 +308,7 @@ def order_search(
     time_limit: float | None = None,
     random_state: int | None = None,
     cache_mb: float | None = 2048,
+    knowledge: Knowledge | Constraints | None = None,
 ) -> SearchResult:
     """Learn a network by iterated local search over orders, each local search polished by XGES.
 
@@ -325,6 +365,9 @@ def order_search(
         Memory budget of the order evaluator's caches, in MiB (see
         :class:`OrderScorer`); None leaves them unbounded. The search does not
         change, a tight budget only slows it down.
+    knowledge : Knowledge, optional
+        What is known of the graph: every order and every network the search
+        visits agrees with it.
 
     Returns
     -------
@@ -356,7 +399,8 @@ def order_search(
     if max_iter is None and time_limit is None:
         raise ValueError("set max_iter, time_limit or both, or the search never ends")
     seed = resolve_seed(random_state)
-    start = start_order(score, initial_order)
+    known = constraints_on(knowledge, score)
+    start = start_order(score, initial_order, known)
     search = PolishedILS(
         OrderScorer(score, n_restarts=n_restarts, cache_mb=cache_mb),
         random_state=seed,
@@ -365,5 +409,6 @@ def order_search(
         polish=polish,
         kick=kick,
         accept=accept,
+        knowledge=known,
     )
     return search.run(start, time_limit=time_limit, max_iterations=max_iter)

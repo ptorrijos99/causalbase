@@ -125,8 +125,8 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-# numba and llvmlite ship no type stubs; scikit-learn, pyscipopt and OR-Tools are optional and untyped.
-module = ["llvmlite.*", "networkx.*", "numba.*", "ortools.*", "pyscipopt.*", "sklearn.*"]
+# numba, llvmlite and scipy ship no type stubs; scikit-learn, pyscipopt and OR-Tools are optional and untyped.
+module = ["llvmlite.*", "networkx.*", "numba.*", "ortools.*", "pyscipopt.*", "scipy.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -134,10 +134,13 @@ ignore_missing_imports = true
 # other modules listed keep their numba kernels next to the Python code that calls them.
 module = [
     "causalbase.*._kernels",
+    "causalbase._numba",
     "causalbase.metrics._fusion_kernels",
+    "causalbase.order._flop_kernels",
+    "causalbase.order._insertion_kernels",
     "causalbase.exact.dp",
     "causalbase.exact.ilp",
-    "causalbase.scores._compiled",
+    "causalbase.scores._families",
     "causalbase.scores._gaussian_kernels",
     "causalbase.exact._gaussian",
     "causalbase.search.hill_climb",
@@ -146,6 +149,16 @@ disallow_untyped_decorators = false
 disallow_untyped_calls = false
 disallow_any_generics = false
 warn_return_any = false
+
+[[tool.mypy.overrides]]
+# Inside a kernel an integer read from an array and an `int` are one type.
+module = [
+    "causalbase.*._kernels",
+    "causalbase.order._flop_kernels",
+    "causalbase.order._insertion_kernels",
+    "causalbase.scores._families",
+]
+disable_error_code = ["arg-type", "assignment", "return-value"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

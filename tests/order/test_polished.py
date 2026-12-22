@@ -3,18 +3,19 @@ import pytest
 
 from _samples import load_cell
 from causalbase.graph import DAG
+from causalbase.graph.cpdag import dag_to_cpdag
 from causalbase.order import OrderScorer, SearchResult, order_search
 from causalbase.order.insertion import InsertionSearch
 from causalbase.order.polished import PolishedILS
 from causalbase.scores import BDeuScore
-from causalbase.scores._compiled import CompiledBDeu
 from causalbase.search import ges, xges
 
 
-def _with_kernel(data, kernel):
-    """BDeuScore(prior="tetrad") whose compiled engine counts with `kernel`."""
+def _tetrad(data, bitsets=True):
+    """BDeuScore(prior="tetrad"), counting row by row without `bitsets`."""
     score = BDeuScore(data, prior="tetrad")
-    score._compiled = CompiledBDeu(data, prior="tetrad", kernel=kernel)
+    if not bitsets:
+        score._bits = np.zeros((0, 1), np.uint64)
     return score
 
 
@@ -162,13 +163,13 @@ def test_order_search_gives_what_it_gave_before(alarm_small):
 
 
 def test_order_search_does_not_depend_on_the_kernel_or_on_the_caches(alarm_small):
-    def go(kernel="cells", **kw):
-        sc = OrderScorer(_with_kernel(alarm_small, kernel), n_restarts=2, **kw)
+    def go(bitsets=True, **kw):
+        sc = OrderScorer(_tetrad(alarm_small, bitsets), n_restarts=2, **kw)
         res = PolishedILS(sc, random_state=9).run(list(range(alarm_small.n_vars)), max_iterations=4)
         return res.score, sorted(res.dag.edges()), [(i, s) for _, i, s in res.trace]
 
     expected = go()
-    assert go(kernel="legacy") == expected
+    assert go(bitsets=False) == expected
     assert go(incremental=False) == expected
     score = BDeuScore(alarm_small, prior="tetrad")
     res = order_search(score, list(range(alarm_small.n_vars)), max_iter=4, random_state=9)
@@ -347,3 +348,19 @@ def test_polish_none_never_runs_ges_and_keeps_the_order_network(alarm_small, mon
         score, list(range(alarm_small.n_vars)), polish="none", max_iter=3, random_state=0
     )
     assert abs(res.score - score.score_dag(res.dag)) < 1e-6
+
+
+def test_a_class_is_polished_once(alarm_small, monkeypatch):
+    from causalbase.order import polished
+
+    seen = []
+    plain = polished._polish
+
+    def counted(kind, score, dag, *more):
+        seen.append(dag_to_cpdag(dag))
+        return plain(kind, score, dag, *more)
+
+    monkeypatch.setattr(polished, "_polish", counted)
+    order_search(BDeuScore(alarm_small, prior="tetrad"), max_iter=12, random_state=0)
+    assert 1 <= len(seen) < 13
+    assert all(a != b for i, a in enumerate(seen) for b in seen[:i])
