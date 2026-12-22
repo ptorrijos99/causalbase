@@ -169,6 +169,8 @@ GES(
 
 **One-edge faithfulness.** fGES speeds GES up by never joining two variables that the score finds independent on their own, a check made once, before the search. On continuous data from sparse graphs this pays: over 1000 variables with one edge per variable on average it is five times faster and closer to the truth. On the discrete benchmark networks it saves no time and loses edges whose dependence only shows given other parents (`link` goes from an SHD of 679 to 816), so it is off by default.
 
+**Less greedy insertions.** The rule of LGES (Ejaz and Bareinboim, 2025), which joins no pair of variables with a valid Insert that lowers the score, is not an option: with the default structure prior it brings no steady gain on continuous data, and it loses edges on discrete data with few rows. The [benchmarks](benchmarks.md#the-insertions-of-lges) have the comparison.
+
 `fit(X, initial_graph=dag)` starts the search from a DAG, or from the class of a PDAG, instead of the empty graph; every estimator takes it, the order searches as the first order.
 
 **Model selection.** `score(X)` is the mean log likelihood per row of held-out data under the learned DAG, its parameters learned from the training rows: the Bayesian predictive likelihood with a BDeu prior of equivalent sample size `ess` on categorical data, which is the same for every DAG of the equivalence class, and the maximum-likelihood linear Gaussian model on continuous data (over the blocks of columns, on mixed data). scikit-learn's parameter searches use it, so `GridSearchCV(GES(), {"expected_parents": [0.5, 1, 2]}).fit(frame)` picks the prior on held-out rows. `causalbase.scores.log_likelihood(dag, train, test)` is the same number for any DAG.

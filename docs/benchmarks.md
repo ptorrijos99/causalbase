@@ -95,6 +95,23 @@ On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erd
 | 50 | 3 | 149 | 73.0 | 30.8 | 1.8 | 1.8 | 1.8 | 0.02 | 0.02 | 0.56 | 0.36 | 1.23 |
 | 50 | 4 | 207 | 89.2 | 43.8 | 4.8 | 4.0 | 4.2 | 0.02 | 0.03 | 1.44 | 0.51 | 2.31 |
 
+## The insertions of LGES
+
+Less greedy equivalence search (Ejaz and Bareinboim, [2025](https://arxiv.org/abs/2506.22331)) does not join two variables if one of the valid Inserts between them lowers the score. causalbase does not have this rule: the default structure prior already keeps out the edges it is meant to avoid. The table has the mean SHD between the learned and the true CPDAG over 30 Gaussian graphs per column, with one edge per variable, the density in the authors' code, first with BIC alone and then with the default prior. "With the rule" is the conservative version, the more accurate of the two in the article:
+
+| Score | Search | 50 variables, 1000 rows | 150 variables, 1000 rows | 50 variables, 10,000 rows | 150 variables, 10,000 rows |
+|---|---|---:|---:|---:|---:|
+| BIC, `expected_parents=None` | GES | 22.3 | 158.4 | 8.0 | 63.2 |
+| | GES with the rule | 12.7 | 119.0 | 3.7 | 32.1 |
+| | XGES | 19.2 | 157.6 | 7.4 | 59.8 |
+| | XGES with the rule | 11.7 | 139.6 | 3.1 | 29.4 |
+| BIC and the default prior | GES | 3.3 | 7.5 | 2.2 | 3.3 |
+| | GES with the rule | 3.8 | 8.4 | 0.5 | 4.5 |
+| | XGES | 0.4 | 2.1 | 0.6 | 0.5 |
+| | XGES with the rule | 0.5 | 2.6 | 0.4 | 0.2 |
+
+On the discrete networks above, all with the default prior, the rule leaves GES farther from the true class on 11 of 14 with 500 rows. With 5000 it is farther on 6 and closer on 4: `win95pts` goes from 36.2 to 51.1 and `water` from 53.5 to 49.6. A child with several parents has few rows for each combination of their values, so an Insert can lower the score although the two variables are dependent.
+
 ## Against other libraries
 
 One sample of 5000 rows of each data set through every library, on one thread of the same processor model, compilation left out. Each cell has the seconds and, in parentheses, the SHD between the learned and the true CPDAG; an empty cell was not run, or was stopped before it ended. causalbase adds its default structure prior, which favours sparse graphs, in both tables. On discrete data all use BDeu with an equivalent sample size of 1:
