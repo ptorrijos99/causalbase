@@ -27,6 +27,8 @@ BGe's `alpha_w` is the degrees of freedom of the Wishart prior on the precision 
 
 A structure prior is added to each family. The default Bernoulli prior makes each of the `n_vars - 1` other variables a parent with probability `expected_parents / (n_vars - 1)`, so a family with `k` parents gains `k log(p / (1 - p))`. `prior="tetrad"` is the prior of Tetrad 7.6.5's BDeu, `k log p + (m - k) log(1 - p)` with `m = n_rows - 1`, which counts rows instead of variables and keeps the constant, so `score_` is the value Tetrad reports for the same network. With `expected_parents=None` the prior is uniform and the score is plain BDeu, BIC or BGe. The Bernoulli prior depends only on the number of edges, so BDeu and BGe stay score equivalent with it; Tetrad's prior is for BDeu only.
 
+The prior is on by default because a search over many variables compares many possible parents for each node, and some improve the score by chance. With `expected_parents=1.0` every edge pays `log(n_vars - 2)` more, so the threshold grows with the number of candidates, the idea of the extended BIC (Chen and Chen, [2008](https://doi.org/10.1093/biomet/asn034)). In the [benchmarks](benchmarks.md#the-default-structure-prior) it takes XGES on `win95pts` with 5000 rows from an SHD of 91 to 16, and on Gaussian graphs of 100 variables with two edges per variable and 10,000 rows from 25 to 1. It costs some true edges with weak support, and gains less, or loses, on dense networks. A larger `expected_parents` weakens it, and `GridSearchCV` can choose the value on held-out rows.
+
 ```python
 from causalbase.scores import BDeuScore
 

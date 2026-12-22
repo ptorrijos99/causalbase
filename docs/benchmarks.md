@@ -95,9 +95,40 @@ On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erd
 | 50 | 3 | 149 | 73.0 | 30.8 | 1.8 | 1.8 | 1.8 | 0.02 | 0.02 | 0.56 | 0.36 | 1.23 |
 | 50 | 4 | 207 | 89.2 | 43.8 | 4.8 | 4.0 | 4.2 | 0.02 | 0.03 | 1.44 | 0.51 | 2.31 |
 
+## The default structure prior
+
+Every score has a structure prior by default, `expected_parents=1.0`. These tables compare it with the plain score, `expected_parents=None`, by the mean SHD between the learned and the true CPDAG. First the discrete networks of up to 500 variables, with BDeu and ten samples of each (five of `pathfinder` and `andes`, three of `pigs`, one of `diabetes`):
+
+| Network | Variables | GES, 500 rows | with the prior | XGES, 500 rows | with the prior | GES, 5000 rows | with the prior | XGES, 5000 rows | with the prior |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| child | 20 | 13.8 | 14.4 | 13.0 | 14.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| insurance | 27 | 36.5 | 34.4 | 33.3 | 30.9 | 27.7 | 27.6 | 13.7 | 13.4 |
+| water | 32 | 75.5 | 58.4 | 75.2 | 58.9 | 63.3 | 53.5 | 62.0 | 51.6 |
+| mildew | 35 | 48.2 | 48.3 | 48.2 | 48.3 | 24.3 | 24.3 | 24.3 | 24.3 |
+| alarm | 37 | 17.7 | 12.3 | 14.2 | 7.3 | 8.5 | 6.9 | 3.8 | 2.2 |
+| hailfinder | 56 | 69.8 | 65.7 | 70.5 | 65.7 | 57.0 | 55.2 | 60.7 | 58.9 |
+| hepar2 | 70 | 130.0 | 108.4 | 134.2 | 108.4 | 65.7 | 65.0 | 64.9 | 64.5 |
+| win95pts | 76 | 167.8 | 56.2 | 174.3 | 44.9 | 101.0 | 36.2 | 90.9 | 15.9 |
+| pathfinder | 109 | 418.6 | 250.0 | 450.2 | 253.8 | 307.2 | 242.2 | 322.0 | 277.0 |
+| andes | 223 | 290.2 | 126.0 | 326.6 | 121.0 | 110.4 | 57.0 | 113.0 | 58.2 |
+| diabetes | 413 | 624.0 | 553.0 | 596.0 | 532.0 | 329.0 | 308.0 | 219.0 | 274.0 |
+| pigs | 441 | 0.3 | 0.3 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+
+And Gaussian data from random graphs, with BIC and 20 graphs per row, or 30 with one edge per variable:
+
+| Variables | Edges per variable | GES, 1000 rows | with the prior | XGES, 1000 rows | with the prior | GES, 10,000 rows | with the prior | XGES, 10,000 rows | with the prior |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50 | 1 | 22.3 | 3.3 | 19.2 | 0.4 | 8.0 | 2.2 | 7.4 | 0.6 |
+| 50 | 2 | 82.3 | 60.2 | 29.6 | 4.2 | 88.7 | 77.1 | 4.6 | 0.5 |
+| 50 | 3 | 285.1 | 229.1 | 95.7 | 65.1 | 336.6 | 313.4 | 26.3 | 48.2 |
+| 100 | 1 | 74.9 | 5.1 | 72.1 | 1.1 | 30.4 | 1.5 | 27.3 | 0.4 |
+| 100 | 2 | 137.7 | 72.3 | 55.6 | 5.5 | 119.0 | 91.2 | 25.1 | 0.8 |
+
+Without the prior the searches keep many edges that are not in the true network: on `win95pts` with 5000 rows XGES has 71 extra edges, and 2 with the prior. The price is some more missing edges, 12 instead of 10 there and 55 instead of 40 on `andes`. It does not always pay: XGES ends farther from the truth on `diabetes` with 5000 rows and on the graphs of 50 variables and three edges per variable with 10,000, and both searches do on `child` with 500 rows, and on `mildew` by a tenth of an edge. A larger `expected_parents` weakens the prior.
+
 ## The insertions of LGES
 
-Less greedy equivalence search (Ejaz and Bareinboim, [2025](https://arxiv.org/abs/2506.22331)) does not join two variables if one of the valid Inserts between them lowers the score. causalbase does not have this rule: the default structure prior already keeps out the edges it is meant to avoid. The table has the mean SHD between the learned and the true CPDAG over 30 Gaussian graphs per column, with one edge per variable, the density in the authors' code, first with BIC alone and then with the default prior. "With the rule" is the conservative version, the more accurate of the two in the article:
+Less greedy equivalence search (Ejaz and Bareinboim, [2025](https://arxiv.org/abs/2506.22331)) does not join two variables if one of the valid Inserts between them lowers the score. causalbase does not have this rule: the [default structure prior](#the-default-structure-prior) already keeps out the edges it is meant to avoid. The table has the mean SHD between the learned and the true CPDAG over 30 Gaussian graphs per column, with one edge per variable, the density in the authors' code, first with BIC alone and then with the default prior. "With the rule" is the conservative version, the more accurate of the two in the article:
 
 | Score | Search | 50 variables, 1000 rows | 150 variables, 1000 rows | 50 variables, 10,000 rows | 150 variables, 10,000 rows |
 |---|---|---:|---:|---:|---:|
