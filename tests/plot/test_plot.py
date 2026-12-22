@@ -12,11 +12,14 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt  # noqa: E402
 
-from causalbase import GES, OrderSearch  # noqa: E402
-from causalbase.datasets import load_asia  # noqa: E402
+from causalbase import GES, Knowledge, OrderSearch  # noqa: E402
+from causalbase.datasets import load_alarm, load_asia, load_insurance  # noqa: E402
 from causalbase.graph import DAG, PDAG, dag_to_cpdag  # noqa: E402
 from causalbase.metrics import compare_edges, shd  # noqa: E402
 from causalbase.plot import layered_layout, plot_graph, plot_trace  # noqa: E402
+from causalbase.plot._layout import NODE_HEIGHT, compute_layout  # noqa: E402
+from causalbase.plot._route import route, rows_of  # noqa: E402
+from causalbase.plot._style import label_widths  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -109,6 +112,19 @@ def test_plot_graph_compares_a_class_with_the_class_of_a_true_dag() -> None:
     assert expected in [t.get_text() for t in ax.get_legend().get_texts()]
 
 
+def test_plot_graph_counts_what_the_knowledge_directs_as_the_truth_does() -> None:
+    bundle = load_asia()
+    knowledge = Knowledge(tiers=[["smoke"], ["lung", "bronc"]], required=[("asia", "tub")])
+    model = GES(knowledge=knowledge).fit(bundle.data)
+    ax = plot_graph(model, truth=bundle.truth)
+    assert "Correct (8)" in [t.get_text() for t in ax.get_legend().get_texts()]
+    # Knowledge that the truth contradicts says nothing about its class.
+    model = GES(knowledge=Knowledge(roots="either")).fit(bundle.data)
+    c = compare_edges(dag_to_cpdag(bundle.truth), model.cpdag_)
+    ax = plot_graph(model, truth=bundle.truth)
+    assert f"Correct ({len(c.correct)})" in [t.get_text() for t in ax.get_legend().get_texts()]
+
+
 def test_plot_graph_takes_an_axes_positions_and_a_dag() -> None:
     truth = load_asia().truth
     fig, ax = plt.subplots()
@@ -160,3 +176,101 @@ def test_plot_trace_takes_traces_read_back_as_lists():
     # A trace saved to JSON comes back as lists, not tuples.
     ax = plot_trace([[[0.0, 0, -10.0], [0.5, 1, -8.0]], [[0.0, 0, -9.0]]], labels=["A", "B"])
     assert len(ax.get_legend().get_texts()) == 2
+
+
+def _sampled(curve: np.ndarray) -> np.ndarray:
+    """Return points along a cubic Bezier curve given by its control points."""
+    t = np.linspace(0, 1, 60)[:, None]
+    return np.vstack(
+        [
+            (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t**2 * c + t**3 * d
+            for a, b, c, d in (curve[i : i + 4] for i in range(0, len(curve) - 1, 3))
+        ]
+    )
+
+
+@pytest.mark.parametrize("load", [load_asia, load_insurance, load_alarm])
+def test_no_edge_goes_over_a_node(load) -> None:
+    bundle = load()
+    names = [str(name) for name in bundle.data.names]
+    pos = layered_layout(bundle.truth, names)
+    half = np.column_stack([label_widths(names) / 2, np.full(len(names), NODE_HEIGHT / 2)])
+    # The arcs of the network, and as many pairs that it does not have.
+    rng = np.random.default_rng(0)
+    others = [tuple(rng.choice(len(names), 2, replace=False).tolist()) for _ in range(8)]
+    edges = list(dict.fromkeys(bundle.truth.edges() + others))
+    curves = route(pos, 2 * half[:, 0], rows_of(pos[:, 1]), edges)
+    over = []
+    for (u, v), curve in zip(edges, curves, strict=True):
+        points = _sampled(curve)
+        assert np.hypot(*(points[0] - pos[u])) < np.hypot(*(points[0] - pos[v]))
+        inside = (np.abs(points[:, None, :] - pos[None, :, :]) < half[None, :, :]).all(2)
+        over += [(names[u], names[v], names[w]) for w in np.flatnonzero(inside.any(0))]
+    assert over == []
+
+
+def test_the_curves_have_no_corners() -> None:
+    bundle = load_alarm()
+    names = [str(name) for name in bundle.data.names]
+    pos = layered_layout(bundle.truth, names)
+    for curve in route(pos, label_widths(names), rows_of(pos[:, 1]), bundle.truth.edges()):
+        step = np.diff(_sampled(curve), axis=0)
+        step = step[np.hypot(*step.T) > 1e-9]
+        angle = np.unwrap(np.arctan2(step[:, 1], step[:, 0]))
+        length = np.hypot(*step.T)
+        turn = np.abs(np.diff(angle)) / ((length[1:] + length[:-1]) / 2)
+        assert turn.max() < 12.0  # radians per inch: no bend tighter than a node's corner
+
+
+def test_positions_that_are_not_in_rows_are_joined_by_straight_edges() -> None:
+    pos = np.array([[0.0, 0.0], [2.0, 0.3], [1.0, 2.0]])
+    assert rows_of(pos[:, 1]) is None
+    ax = plot_graph(DAG.from_edges(3, [(0, 1), (1, 2)]), pos=pos)
+    assert len(ax.patches) == 5
+
+
+def test_a_name_is_printed_as_it_is() -> None:
+    ax = plot_graph(DAG(2), names=["cost_$", "a$b$"])
+    ax.figure.canvas.draw()
+    assert [t.get_text() for t in ax.texts] == [r"cost_\$", r"a\$b\$"]
+
+
+def test_plot_trace_keeps_the_style_of_the_axes_it_is_given() -> None:
+    trace = [(0.0, 0, -10.0), (0.5, 1, -8.0)]
+    _, ax = plt.subplots()
+    before = ax.get_facecolor()
+    plot_trace(trace, ax=ax)
+    assert ax.get_facecolor() == before
+    assert ax.spines["top"].get_visible()
+
+
+def _crossings_of(layout) -> int:
+    """Return how many times the arcs of a layout cross, between its rows."""
+    x, y = layout.pos.T
+    steps = [s for path in layout.routes.values() for s in zip(path, path[1:], strict=False)]
+    return sum(
+        (x[a] - x[c]) * (x[b] - x[d]) < -1e-12
+        for i, (a, b) in enumerate(steps)
+        for c, d in steps[:i]
+        if y[a] == y[c]
+    )
+
+
+def test_a_network_that_can_be_drawn_without_crossings_is() -> None:
+    asia = load_asia()
+    assert _crossings_of(compute_layout(asia.truth, asia.data.names)) == 0
+    rng = np.random.default_rng(3)
+    tree = DAG.from_edges(30, [(int(rng.integers(max(0, i - 6), i)), i) for i in range(1, 30)])
+    assert _crossings_of(compute_layout(tree, [str(i) for i in range(30)])) == 0
+
+
+def test_the_legend_stays_inside_the_axes_it_is_given() -> None:
+    truth, learned = _chain_with_errors()
+    fig, axes = plt.subplots(2, 1, figsize=(5, 8))
+    for ax in axes:
+        plot_graph(learned, truth=PDAG.from_dag(truth), ax=ax, title="Title")
+    fig.canvas.draw()
+    legend = axes[0].get_legend().get_window_extent()
+    assert legend.y0 > axes[1].title.get_window_extent().y1
+    lowest = min(p.get_window_extent().y0 for p in axes[0].patches)
+    assert legend.y1 <= lowest

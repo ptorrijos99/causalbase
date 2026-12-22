@@ -9,9 +9,21 @@ import numpy as np
 
 from causalbase.graph import DAG, PDAG, dag_to_cpdag
 from causalbase.graph._export import check_names
+from causalbase.knowledge import Constraints, Knowledge
 from causalbase.metrics import compare_edges
-from causalbase.plot._layout import LAYER_GAP, NODE_HEIGHT, compute_layout, label_width
-from causalbase.plot._style import INK, NODE_EDGE, NODE_FILL, STATUS, pyplot
+from causalbase.plot._layout import NODE_HEIGHT, compute_layout
+from causalbase.plot._route import route, rows_of
+from causalbase.plot._style import (
+    FONT_SIZE,
+    INK,
+    NODE_EDGE,
+    NODE_FILL,
+    STATUS,
+    escaped,
+    font,
+    label_widths,
+    pyplot,
+)
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -19,26 +31,35 @@ if TYPE_CHECKING:
 
 __all__ = ["plot_graph"]
 
-_FONT_SIZE = 9.0
 _MAX_SIZE = (14.0, 10.0)
+_HEAD_LENGTH = 0.095
+_HEAD_WIDTH = 0.08
 
 
-def _resolve(graph: Any) -> tuple[DAG | PDAG, Sequence[str] | None]:
-    """Return the graph to draw and the variable names, from a graph or a fitted estimator."""
+def _resolve(graph: Any) -> tuple[DAG | PDAG, Sequence[str] | None, Knowledge | None]:
+    """Return the graph to draw, the names and the knowledge, from a graph or an estimator."""
     if isinstance(graph, (DAG, PDAG)):
-        return graph, None
+        return graph, None, None
     from causalbase._base import Estimator
     from causalbase.exceptions import NotFittedError
 
     if isinstance(graph, Estimator):
-        found = getattr(graph, "cpdag_", None)
-        if found is None:
-            found = getattr(graph, "dag_", None)
+        results = (getattr(graph, name, None) for name in ("cpdag_", "dag_", "graph_"))
+        found = next((result for result in results if result is not None), None)
         if found is None:
             raise NotFittedError(f"this {type(graph).__name__} is not fitted yet; call fit first")
         names = getattr(graph, "feature_names_in_", None)
-        return found, None if names is None else [str(x) for x in names]
+        merged = getattr(graph, "_knowledge", None)
+        known = getattr(graph, "knowledge", None) if merged is None else merged()
+        return found, None if names is None else [str(x) for x in names], known
     raise TypeError(f"plot_graph draws a DAG, a PDAG or a fitted estimator, not {type(graph)!r}")
+
+
+def _class_of(truth: DAG, known: Knowledge | None, names: Sequence[str] | None) -> PDAG:
+    """Return the class of `truth`, only its DAGs that agree with `known` if `truth` does."""
+    if known and Constraints(known, truth.num_nodes, names).satisfied_by(truth):
+        return known.class_of(truth, names)
+    return dag_to_cpdag(truth)
 
 
 def _boundary(
@@ -55,28 +76,24 @@ def _boundary(
     return center + d * min(t + gap, 0.5)
 
 
-def _smooth(points: list[npt.NDArray[np.float64]]) -> tuple[list[Any], list[Any]]:
-    """Return the vertices and codes of a smooth curve through `points` (Catmull-Rom)."""
-    from matplotlib.path import Path
-
-    verts = [points[0]]
-    codes = [Path.MOVETO]
-    if len(points) == 2:
-        return [*verts, points[1]], [*codes, Path.LINETO]
-    padded = [points[0], *points, points[-1]]
-    for i in range(1, len(padded) - 2):
-        p0, p1, p2, p3 = padded[i - 1 : i + 3]
-        verts += [p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2]
-        codes += [Path.CURVE4] * 3
-    return verts, codes
-
-
-def _arc(a: npt.NDArray[np.float64], b: npt.NDArray[np.float64]) -> list[Any]:
-    """Return a point that bends the edge from `a` to `b` aside."""
-    mid = (a + b) / 2
-    d = b - a
-    normal = np.array([-d[1], d[0]]) / max(float(np.hypot(*d)), 1e-9)
-    return [a, mid + normal * min(0.35, 0.15 * float(np.hypot(*d))), b]
+def _direct(
+    xy: npt.NDArray[np.float64], widths: npt.NDArray[np.float64], edges: Sequence[tuple[int, int]]
+) -> list[npt.NDArray[np.float64]]:
+    """Return a straight curve for each edge, bent aside if a box is in its way."""
+    curves = []
+    for u, v in edges:
+        a, d = xy[u], xy[v] - xy[u]
+        length = max(float(np.hypot(*d)), 1e-9)
+        along = ((xy - a) @ d) / length**2
+        off = np.abs(xy - (a + along[:, None] * d))
+        passed = (along > 0) & (along < 1) & (off[:, 0] < widths / 2) & (off[:, 1] < 0.2)
+        passed[[u, v]] = False
+        aside = min(0.7, 0.4 * length) if passed.any() else 0.0
+        c = a + d / 2 + np.array([-d[1], d[0]]) / length * aside
+        start = _boundary(a, (widths[u] / 2, NODE_HEIGHT / 2), c)
+        end = _boundary(xy[v], (widths[v] / 2, NODE_HEIGHT / 2), c)
+        curves.append(np.array([start, start + (c - start) / 1.5, end + (c - end) / 1.5, end]))
+    return curves
 
 
 def plot_graph(
@@ -91,8 +108,8 @@ def plot_graph(
     """Draw a causal graph, and, given the true one, which of its edges are right.
 
     Nodes are drawn as labelled boxes in layers, every arc pointing down
-    (:func:`layered_layout`); an arc that skips layers is routed between the
-    nodes in its way. An undirected edge of an equivalence class has no
+    (:func:`layered_layout`); an edge that skips layers goes between the nodes in
+    its way. An undirected edge of an equivalence class has no
     arrowhead. With `truth`, the edges are coloured by
     :func:`~causalbase.metrics.compare_edges`: correct, wrong direction
     (reversed, or directed in one graph and not in the other), extra, and,
@@ -102,11 +119,12 @@ def plot_graph(
     Parameters
     ----------
     graph : DAG, PDAG or fitted estimator
-        The graph to draw. An estimator gives its ``cpdag_`` (``dag_`` if it
-        has none) and its variable names.
+        The graph to draw. An estimator gives its ``cpdag_`` (``dag_`` or,
+        for a ``Bootstrap``, ``graph_`` if it has none) and its variable names.
     truth : DAG or PDAG, optional
         The true graph. When `graph` is an equivalence class and `truth` a
-        DAG, the class of `truth` is what it is compared with.
+        DAG, the class of `truth` is what it is compared with; for an
+        estimator given knowledge, only the DAGs of the class that agree with it.
     names : sequence of str, optional
         A label per node; by default the estimator's variable names, or the
         node indices.
@@ -114,8 +132,8 @@ def plot_graph(
         Node positions, such as those of :func:`layered_layout`, in inches;
         positions on a much smaller or larger scale are rescaled to leave room
         for the boxes. By default the layered layout of `truth`, or of `graph`
-        without it, whose arcs that skip layers are routed around the nodes
-        (with `pos`, every edge is drawn straight or slightly bent).
+        without it. Edges go around the nodes if these are in rows, as in the
+        layered layout, and are straight or slightly bent otherwise.
     ax : matplotlib Axes, optional
         Where to draw. By default a new figure, sized to the graph.
     title : str, optional
@@ -145,11 +163,14 @@ def plot_graph(
     >>> ax = plot_graph(GES().fit(bundle.data), truth=bundle.truth)
     """
     plt = pyplot()
+    from matplotlib.collections import PolyCollection
     from matplotlib.lines import Line2D
-    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+    from matplotlib.patches import FancyBboxPatch, PathPatch
     from matplotlib.path import Path
+    from matplotlib.patheffects import withStroke
 
-    drawn, found_names = _resolve(graph)
+    family = font()
+    drawn, found_names, known = _resolve(graph)
     n = drawn.num_nodes
     if n == 0:
         raise ValueError("the graph has no nodes to draw")
@@ -159,13 +180,11 @@ def plot_graph(
         if truth.num_nodes != n:
             raise ValueError(f"truth has {truth.num_nodes} nodes, the graph {n}")
         if isinstance(drawn, PDAG) and isinstance(truth, DAG):
-            truth = dag_to_cpdag(truth)
+            truth = _class_of(truth, known, found_names)
 
-    # Where the nodes go, and the routes of the arcs that skip layers.
+    # Where the nodes go.
     if pos is None:
-        layout = compute_layout(arranged, labels)
-        xy = layout.pos
-        routes = layout.routes
+        xy = compute_layout(arranged, labels).pos[:n]
     else:
         xy = np.asarray(pos, dtype=float)
         if xy.shape != (n, 2) or not np.isfinite(xy).all():
@@ -178,44 +197,8 @@ def plot_graph(
             np.fill_diagonal(d, np.inf)
             spacing = float(np.median(d.min(1)))
             if spacing > 0 and not 0.4 <= spacing <= 5.0:
-                xy = xy * (float(np.mean([label_width(s) for s in labels])) + 0.3) / spacing
-        routes = {}
-    widths = np.array([label_width(s) for s in labels])
-
-    # How much the drawing must shrink to fit: text and lines shrink with it.
-    # The routes of long arcs bend through the dummies, which may lie outside the nodes.
-    lo = np.array([min((xy[:n, 0] - widths / 2).min(), xy[:, 0].min() - 0.15), xy[:n, 1].min()]) - [
-        0.0,
-        NODE_HEIGHT / 2,
-    ]
-    hi = np.array([max((xy[:n, 0] + widths / 2).max(), xy[:, 0].max() + 0.15), xy[:n, 1].max()]) + [
-        0.0,
-        NODE_HEIGHT / 2,
-    ]
-    margin = 0.25
-    extent = hi - lo + 2 * margin
-    # The legend in one row, at full size: about 2 inches per entry.
-    legend_width = 8.0 if truth is not None else 0.0
-    if ax is None:
-        legend_room = 0.45 if truth is not None else 0.0
-        title_room = 0.35 if title else 0.0
-        need = extent + np.array([0.0, legend_room + title_room])
-        need[0] = max(need[0], legend_width)
-        scale = min(1.0, _MAX_SIZE[0] / need[0], _MAX_SIZE[1] / need[1])
-        fig = plt.figure(figsize=tuple(np.maximum(need * scale, 1.0)))
-        bottom = legend_room / need[1]
-        ax = fig.add_axes((0.0, bottom, 1.0, 1.0 - bottom - title_room / need[1]))
-    else:
-        box = ax.get_position()
-        fw, fh = _size(ax)
-        scale = min(1.5, box.width * fw / extent[0], box.height * fh / extent[1])
-    box = ax.get_position()
-    room = box.width * _size(ax)[0]
-    columns = 4 if legend_width * max(scale, 0.8) <= room + 0.1 else 2
-    ax.set_xlim(lo[0] - margin, hi[0] + margin)
-    ax.set_ylim(lo[1] - margin, hi[1] + margin)
-    ax.set_aspect("equal")
-    ax.set_axis_off()
+                xy = xy * (float(label_widths(labels).mean()) + 0.3) / spacing
+    widths = label_widths(labels)
 
     # Edges: what to draw, and in which style.
     if truth is None:
@@ -232,32 +215,86 @@ def plot_graph(
         edges += [(u, v, (u, v) in directed_true, "missing") for u, v in c.missing]
         counts = {k: len(getattr(c, k)) for k in ("correct", "misoriented", "extra", "missing")}
 
-    half = (0.0, NODE_HEIGHT / 2)
-    for u, v, directed, kind in edges:
-        if (u, v) in routes:
-            points = [xy[w] for w in routes[(u, v)]]
-        elif (v, u) in routes:
-            points = [xy[w] for w in reversed(routes[(v, u)])]
-        else:
-            a, b = xy[u], xy[v]
-            straight = abs(a[1] - b[1]) <= LAYER_GAP * 1.01 and a[1] != b[1]
-            points = [a, b] if straight or pos is not None else _arc(a, b)
-        start = _boundary(xy[u], (widths[u] / 2, half[1]), points[1])
-        end = _boundary(xy[v], (widths[v] / 2, half[1]), points[-2])
-        verts, codes = _smooth([start, *points[1:-1], end])
+    pairs = [(u, v) for u, v, _, _ in edges]
+    rows = rows_of(xy[:, 1])
+    curves = _direct(xy, widths, pairs) if rows is None else route(xy, widths, rows, pairs)
+
+    # How much the drawing must shrink to fit: text and lines shrink with it.
+    half = np.column_stack([widths / 2, np.full(n, NODE_HEIGHT / 2)])
+    reach = np.vstack([xy - half, xy + half, *curves])
+    lo, hi = reach.min(axis=0), reach.max(axis=0)
+    margin = 0.25
+    extent = hi - lo + 2 * margin
+    # The legend in one row, at full size: about 2 inches per entry.
+    legend_width = 8.0 if truth is not None else 0.0
+    columns = 4
+    if ax is None:
+        legend_room = 0.45 if truth is not None else 0.0
+        title_room = 0.35 if title else 0.0
+        need = extent + np.array([0.0, legend_room + title_room])
+        need[0] = max(need[0], legend_width)
+        scale = min(1.0, _MAX_SIZE[0] / need[0], _MAX_SIZE[1] / need[1])
+        fig = plt.figure(figsize=tuple(np.maximum(need * scale, 1.0)))
+        ax = fig.add_axes((0.0, 0.0, 1.0, 1.0 - title_room / need[1]))
+    else:
+        box = ax.get_position()
+        fw, fh = _size(ax)
+        wide, high = box.width * fw, box.height * fh
+        columns = 4 if 0.8 * legend_width <= wide else 2
+        room = (0.4 if columns == 4 else 0.55) if truth is not None else 0.0
+        scale = max(min(1.2, wide / extent[0], (high - room) / extent[1]), 0.05)
+        legend_room = room / scale
+    text_scale = min(max(scale, 0.8), 1.0)  # of the legend and the title
+    ax.set_xlim(lo[0] - margin, hi[0] + margin)
+    ax.set_ylim(lo[1] - margin - legend_room, hi[1] + margin)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+
+    figure: Any = ax.figure
+    surface = figure.get_facecolor()
+    order = sorted(range(len(edges)), key=lambda e: float(STATUS[edges[e][3]]["width"]))
+    heads: list[list[Any]] = []
+    head_colors: list[str] = []
+    for e in order:
+        _, _, directed, kind = edges[e]
         style = STATUS[kind]
+        curve = curves[e].copy()
+        if directed:
+            tip = curve[-1].copy()
+            along = tip - curve[-2]
+            along = along / max(float(np.hypot(*along)), 1e-9)
+            across = _HEAD_WIDTH / 2 * np.array([-along[1], along[0]])
+            base = tip - _HEAD_LENGTH * along
+            heads.append([tip, base + across, base - across])
+            head_colors.append(style["color"])
+            curve[-2:] -= 0.9 * _HEAD_LENGTH * along  # the line ends inside the head
+        gap = withStroke(
+            linewidth=(style["width"] + 2.0) * scale, foreground=surface, capstyle="butt"
+        )
         ax.add_patch(
-            FancyArrowPatch(
-                path=Path(verts, codes),
-                arrowstyle="-|>" if directed else "-",
-                mutation_scale=11 * scale,
+            PathPatch(
+                Path(curve, [Path.MOVETO] + [Path.CURVE4] * (len(curve) - 1)),
+                fill=False,
                 linewidth=style["width"] * scale,
                 linestyle=style["style"],
-                color=style["color"],
-                capstyle="round",
-                zorder=2 if kind != "missing" else 1,
+                edgecolor=style["color"],
+                capstyle="butt",
+                joinstyle="round",
+                path_effects=[gap],  # where it goes over another edge
+                zorder=2,
             )
         )
+    ax.add_collection(
+        PolyCollection(
+            heads,
+            facecolors=head_colors,
+            edgecolors=head_colors,
+            linewidths=0.6 * scale,
+            joinstyle="round",
+            zorder=2.5,
+        ),
+        autolim=False,
+    )
 
     # Nodes on top.
     for i in range(n):
@@ -267,22 +304,23 @@ def plot_graph(
                 (xy[i, 0] - w / 2, xy[i, 1] - h / 2),
                 w,
                 h,
-                boxstyle=f"round,pad=0,rounding_size={h * 0.45}",
+                boxstyle=f"round,pad=0,rounding_size={h * 0.32}",
                 facecolor=NODE_FILL,
                 edgecolor=NODE_EDGE,
-                linewidth=1.0 * scale,
+                linewidth=0.8 * scale,
                 zorder=3,
             )
         )
         ax.text(
             xy[i, 0],
             xy[i, 1],
-            labels[i],
+            escaped(labels[i]),
             ha="center",
             va="center_baseline",
-            fontsize=_FONT_SIZE * scale,
+            fontsize=FONT_SIZE * scale,
             color=INK,
             zorder=4,
+            **family,
         )
 
     if truth is not None:
@@ -305,17 +343,24 @@ def plot_graph(
         ]
         ax.legend(
             handles=handles,
-            loc="upper center",
+            loc="lower center",
+            borderaxespad=0.6,
             bbox_to_anchor=(0.5, 0.0),
             ncol=columns,
             frameon=False,
-            fontsize=_FONT_SIZE * max(scale, 0.8),
+            prop={"size": FONT_SIZE * text_scale, **family},
             labelcolor=INK,
             handlelength=2.2,
             columnspacing=1.6,
         )
     if title:
-        ax.set_title(title, fontsize=_FONT_SIZE * 1.25 * max(scale, 0.8), color=INK)
+        ax.set_title(
+            title,
+            fontsize=FONT_SIZE * 1.3 * text_scale,
+            fontweight="bold",
+            color=INK,
+            **family,
+        )
     return ax
 
 

@@ -3,9 +3,10 @@
 The nodes are put in layers so that every arc points down; an arc that skips
 layers is split into a chain of dummy nodes, one per layer crossed, which keep
 room for it and later give it a smooth route. The order within each layer is
-improved by barycentre sweeps, keeping the order with the fewest crossings,
-and the horizontal positions are then pulled towards the neighbours' by
-isotonic regression, which keeps the boxes of a layer from overlapping.
+improved by barycentre sweeps and swaps of neighbours from several starts,
+keeping the order with the fewest crossings, and the horizontal positions are
+then pulled towards the neighbours' by isotonic regression, which keeps the
+boxes of a layer from overlapping.
 
 Every length is in inches at full size: :func:`causalbase.plot.plot_graph`
 scales the drawing, text included, to the axes it gets.
@@ -13,6 +14,7 @@ scales the drawing, text included, to the axes it gets.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,7 @@ import numpy as np
 
 from causalbase.exceptions import CycleError
 from causalbase.graph import DAG
+from causalbase.plot._style import label_widths
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -28,22 +31,16 @@ if TYPE_CHECKING:
 
     from causalbase.graph import PDAG
 
-__all__ = ["Layout", "as_dag", "compute_layout", "label_width", "layered_layout"]
+__all__ = ["Layout", "as_dag", "compute_layout", "layered_layout"]
 
 NODE_HEIGHT = 0.3
 """Height of a node's box."""
 
-LAYER_GAP = 0.85
+LAYER_GAP = 0.9
 """Vertical distance between layers."""
 
 _NODE_GAP = 0.25
 _DUMMY_WIDTH = 0.1
-_CHAR_WIDTH = 0.075  # about 9 pt sans serif
-
-
-def label_width(label: str) -> float:
-    """Return the width of the box of a node labelled `label`."""
-    return max(0.45, _CHAR_WIDTH * len(label) + 0.24)
 
 
 @dataclass
@@ -101,6 +98,64 @@ def _crossings(upper: dict[int, int], lower: dict[int, int], arcs: list[tuple[in
     return int(np.count_nonzero((da * db) < 0) // 2)
 
 
+def _pair(left: list[int], right: list[int]) -> int:
+    """Return the crossings of two nodes' arcs, given the sorted places of their neighbours."""
+    return sum(bisect_left(right, place) for place in left)
+
+
+def _ordered(rows: list[list[int]], up: list[list[int]], down: list[list[int]]) -> list[list[int]]:
+    """Return the nodes of each layer in an order that crosses few arcs.
+
+    Barycentre sweeps, each layer then improved by swaps of neighbours, from
+    the given order and from random ones; the best order found is kept.
+    """
+    size = sum(map(len, rows))
+    index = {v: i for row in rows for i, v in enumerate(row)}
+
+    def total() -> int:
+        return sum(
+            _crossings(index, index, [(a, b) for a in upper for b in down[a]]) for upper in rows
+        )
+
+    def swap(row: list[int]) -> None:
+        near = {v: [sorted(index[w] for w in side[v]) for side in (up, down)] for v in row}
+        for _ in range(len(row)):
+            moved = False
+            for i in range(len(row) - 1):
+                a, b = near[row[i]], near[row[i + 1]]
+                now = _pair(a[0], b[0]) + _pair(a[1], b[1])
+                if now and now > _pair(b[0], a[0]) + _pair(b[1], a[1]):
+                    row[i], row[i + 1] = row[i + 1], row[i]
+                    moved = True
+            if not moved:
+                break
+        index.update((v, i) for i, v in enumerate(row))
+
+    best, kept = total(), [row[:] for row in rows]
+    rng = np.random.default_rng(0)
+    for start in range(1 + min(20, 2000 // max(size, 1))):
+        if best == 0:
+            break
+        if start:
+            rows = [[row[i] for i in rng.permutation(len(row))] for row in rows]
+            index.update((v, i) for row in rows for i, v in enumerate(row))
+        stale = 0
+        for sweep in range(24 if size <= 300 else 6):
+            nbrs = down if sweep % 2 else up
+            for row in rows[::-1] if sweep % 2 else rows:
+                mean = {v: np.mean([index[w] for w in nbrs[v]]) for v in row if nbrs[v]}
+                row.sort(key=lambda v: mean.get(v, index[v]))
+                index.update((v, i) for i, v in enumerate(row))
+                swap(row)
+            now = total()
+            stale += 1
+            if now < best:
+                best, kept, stale = now, [row[:] for row in rows], 0
+            if best == 0 or stale == 6:
+                break
+    return kept
+
+
 def _isotonic(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     """Return the nondecreasing sequence closest to `values` in least squares (PAVA)."""
     sums: list[float] = []
@@ -120,7 +175,7 @@ def compute_layout(graph: DAG | PDAG, labels: Sequence[str]) -> Layout:
     dag = as_dag(graph)
     n = dag.num_nodes
     layer = _layers(dag)
-    widths = [label_width(str(label)) for label in labels]
+    widths = label_widths([str(label) for label in labels]).tolist()
 
     # Split the arcs that skip layers into chains of dummies.
     up: list[list[int]] = [[] for _ in range(n)]
@@ -147,41 +202,7 @@ def compute_layout(graph: DAG | PDAG, labels: Sequence[str]) -> Layout:
     for v in sorted(range(len(layer)), key=lambda v: (rank.get(v, n), v)):
         rows[layer[v]].append(v)
 
-    # Order each layer by barycentre sweeps, keeping the order with fewest crossings.
-    def total(rows: list[list[int]]) -> int:
-        index = {v: i for row in rows for i, v in enumerate(row)}
-        out = 0
-        for k in range(n_layers - 1):
-            arcs = [(a, b) for a in rows[k] for b in down[a]]
-            out += _crossings(index, index, arcs)
-        return out
-
-    best, best_rows = total(rows), [row[:] for row in rows]
-    sweeps = 24 if len(layer) <= 300 else 6
-    for sweep in range(sweeps):
-        downward = sweep % 2 == 0
-        span = range(1, n_layers) if downward else range(n_layers - 2, -1, -1)
-        for k in span:
-            ref = rows[k - 1] if downward else rows[k + 1]
-            where = {v: i for i, v in enumerate(ref)}
-            nbrs = up if downward else down
-
-            def key(
-                item: tuple[int, int],
-                where: dict[int, int] = where,
-                nbrs: list[list[int]] = nbrs,
-            ) -> float:
-                i, v = item
-                found = [where[w] for w in nbrs[v] if w in where]
-                return float(np.mean(found)) if found else float(i)
-
-            rows[k] = [v for _, v in sorted(enumerate(rows[k]), key=key)]
-        now = total(rows)
-        if now < best:
-            best, best_rows = now, [row[:] for row in rows]
-        if best == 0:
-            break
-    rows = best_rows
+    rows = _ordered(rows, up, down)
 
     # Positions: pull each node towards its neighbours, with room for every box.
     x = np.zeros(len(layer))
