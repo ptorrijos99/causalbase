@@ -110,6 +110,19 @@ model.edges_  # each edge found, its frequency and that of each direction
 model.graph(0.8)  # the edges in at least 80 % of the graphs
 ```
 
+## How much one variable changes another
+
+`total_effect` estimates the effect of one variable on another in a known graph, adjusting for what it has to. A learned graph can leave directions open, and `possible_effects` gives the estimate for each answer:
+
+```python
+from causalbase.effects import possible_effects, total_effect
+
+total_effect(bundle.truth, bundle.data, "smoke", "dysp")
+possible_effects(model.cpdag_, bundle.data, "smoke", "dysp")
+```
+
+[Causal effects](algorithms.md#causal-effects) has the options and what the estimate assumes.
+
 ## Tune like any scikit-learn estimator
 
 ```python

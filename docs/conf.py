@@ -58,6 +58,7 @@ autosummary_filename_map = {
     "causalbase.lingam.rcd": "causalbase.lingam.rcd_function",
     "causalbase.constraint.pc": "causalbase.constraint.pc_function",
     "causalbase.constraint.cdnod": "causalbase.constraint.cdnod_function",
+    "causalbase.constraint.fci": "causalbase.constraint.fci_function",
 }
 
 # numpydoc would otherwise emit a second, undocumented entry for every class

@@ -47,6 +47,13 @@ whose names start with an underscore, and names a module does not list in its
       ``Bootstrap``: how often each edge comes back when the rows are drawn
       again.
 
+   .. grid-item-card:: Causal effects
+      :link: api/effects
+      :link-type: doc
+
+      What to adjust for, and how much one variable changes another, in a graph
+      or in a class of them.
+
    .. grid-item-card:: Cumulant methods
       :link: api/lingam
       :link-type: doc
@@ -87,6 +94,7 @@ whose names start with an underscore, and names a module does not list in its
    api/constraint
    api/scores
    api/resampling
+   api/effects
    api/lingam
    api/data
    api/graphs

@@ -38,7 +38,7 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, and a survey with mixed columns, gaps and an unobserved cause.
+Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, a survey with mixed columns, gaps and an unobserved cause, and causal effects.
 
 ## The estimators
 
@@ -87,11 +87,20 @@ from causalbase import Bootstrap
 Bootstrap(GES(), n_resamples=100, random_state=0).fit(bundle.data).edges_
 ```
 
+`causalbase.effects` takes the graph from there: what to adjust for, and how much one variable changes when another is set to a value. Where the data leave a direction open, it gives the effect for each answer:
+
+```python
+from causalbase.effects import possible_effects, total_effect
+
+total_effect(bundle.truth, bundle.data, "PULMEMBOLUS", "SHUNT")
+possible_effects(model.cpdag_, bundle.data, "LVFAILURE", "HISTORY")
+```
+
 Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 samples of each of the 24 discrete networks of bnlearn's repository and of the 202 of bnRep, and keeps them in a local cache.
 
 ## Speed
 
-The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. FCI learns from 50 variables in a tenth of a second, against 4 s for causal-learn's and 104 s for pcalg's. With a tenth of the values of `alarm` missing, XGES learns a network about as close to the true one as from the whole table (an SHD of 3.1 against 2.5). The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
+The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. FCI learns from 50 variables in a tenth of a second, against 4 s for causal-learn's and 104 s for pcalg's. With a tenth of the values of `alarm` missing, XGES learns a network about as close to the true one as from the whole table (an SHD of 3.1 against 2.5). The possible effects of one variable on another among 100 take 11 ms, against 0.9 s with pcalg's `ida`, with the same error. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
 
 ## Documentation
 

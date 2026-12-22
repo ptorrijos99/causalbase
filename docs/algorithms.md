@@ -453,3 +453,30 @@ Bootstrap(
 Resamples drawn with replacement repeat rows, which scores and tests take for new evidence, so some edges come back often that the data do not support. `replace=False` with `sample_size=0.5` learns from halves of the data instead, which usually brings back fewer false edges and misses more of the weak true ones. The threshold matters at least as much. GES adds false edges on continuous data, and most of them come and go between resamples: with 100 linear Gaussian variables, 2000 rows and 50 resamples, the SHD to the true class is 80 for GES on the whole data, 40 for the edges in half of the graphs and 29 for those in 80 % of them. XGES, which already makes few such mistakes, gains nothing in accuracy, and there the frequencies only tell how firm each edge is.
 
 `n_jobs` learns several graphs at once, in threads, with the same result.
+
+## Causal effects
+
+A graph says what causes what, and `causalbase.effects` how much. The effect of `x` on `y` is the change in the mean of `y`, or in the probability of one of its levels, when `x` is set to another value, by every way that leads from one to the other.
+
+```python
+from causalbase.effects import possible_effects, total_effect
+
+effect = total_effect(dag, frame, "dose", "pain")
+effect.value, effect.standard_error, effect.interval(0.95), effect.adjustment
+possible_effects(model.cpdag_, frame, "dose", "pain")  # one per answer the graph leaves open
+```
+
+| Option | What it changes |
+|---|---|
+| `levels` | The change in `x`, `(before, after)`. One unit by default, or from the first level to the second of a category with two. |
+| `outcome` | If `y` is a category, the level whose probability changes. |
+| `exclude` | Variables that cannot be adjusted for. |
+| `missing` | `"em"` estimates from the values that are there. |
+
+**What to adjust for.** `adjustment_set(graph, x, y)` gives a set of variables that is valid in every graph the given one stands for, or `None` if there is none, and `is_adjustment_set` checks one of your own. They follow the generalised adjustment criterion (Perković et al., 2018), which misses no valid set, on DAGs, on CPDAGs, also with the directions that background knowledge adds, and on PAGs, where some variables may be latent. Without excluded nor latent variables the set is the one with the most precise estimate in a linear model (Henckel, Perković and Maathuis, 2022): it takes what explains `y` and leaves out what only explains `x`. Otherwise it is the smallest that works nearest to `y`, in the sense that nothing can be left out of it.
+
+**When the graph does not say.** If the effect depends on a direction that the graph leaves open, or no adjustment gives it, `total_effect` raises `NotIdentifiedError`. For the first case, `possible_effects` gives an estimate for each value the effect may have, with the directions it goes with: what IDA does (Maathuis, Kalisch and Bühlmann, 2009), but settling only the edges on which the effect depends (Guo and Perković, 2021), so that none comes twice. The smallest in absolute value is an effect that `x` has whichever graph is the true one. It does not take PAGs.
+
+**The estimate.** If all the variables used are categories, the rows with each level of `x` are compared within every combination of the others. If some combinations lack one of the levels, a minimal adjustment set is tried instead, and the rows that still have nothing to be compared with are left out, with a warning that says how many they are. Otherwise it is a linear regression in which effects add up, with a standard error that allows for noise of unequal variance (HC3). A curved relation, or a dose that acts differently on men and women, comes out as an average. With missing values, the regression comes from the EM algorithm and the error from 100 resamples.
+
+The standard error takes the graph as known. When the same data gave the graph it is optimistic, and halving the rows, one half to learn and the other to estimate, avoids it.

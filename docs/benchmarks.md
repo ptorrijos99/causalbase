@@ -209,6 +209,28 @@ Averages over ten random problems, with the median time on one thread; a distanc
 
 The three find nearly the same edges and differ in some marks, because on a sample the tests contradict each other and each library settles the conflicts its own way. With tests that never err, `dag_to_pag` and pcalg's `dag2pag` agree on every mark, which the tests check.
 
+## Causal effects
+
+`possible_effects` against `ida` in pcalg 2.7-12, on linear Gaussian networks with 1.5 edges per variable and 500 rows, for ten networks of each size and 30 pairs of each in which the first variable causes the second. Both get the true CPDAG. The error is the root mean square difference from the true effect over the pairs whose effect the CPDAG determines, about seven in ten; the values are those that each lists per pair, and the time is the median per pair, on one thread of a Xeon E5-2697 v4.
+
+| Variables | Method | Error | Values per pair | Time (ms) |
+|---:|---|---:|---:|---:|
+| 20 | causalbase | 0.067 | 1.42 | 3.5 |
+| 20 | pcalg, `optimal` | 0.067 | 1.93 | 94 |
+| 20 | pcalg, `local` | 0.175 | 1.93 | 25 |
+| 50 | causalbase | 0.059 | 1.32 | 7.3 |
+| 50 | pcalg, `optimal` | 0.059 | 1.80 | 223 |
+| 50 | pcalg, `local` | 0.150 | 1.80 | 95 |
+| 100 | causalbase | 0.063 | 1.34 | 11 |
+| 100 | pcalg, `optimal` | 0.063 | 1.99 | 899 |
+| 100 | pcalg, `local` | 0.188 | 1.99 | 313 |
+
+pcalg's `optimal` adjusts for the same set, so its error is the same; the values it lists beyond ours are repeated. `local`, its default, adjusts for the parents of the cause, and its error is two to three times larger.
+
+With the CPDAG learned from the same rows, the error depends above all on how good the graph is. With `XGES` it is 0.12, 0.40 and 0.08 for 20, 50 and 100 variables, over the pairs with one possible effect in that graph; `ida` with pcalg's own `ges`, on the same pairs, gives 0.65, 0.56 and 0.31.
+
+DoWhy 0.14 takes a DAG. On 50 pairs of five of the networks with 50 variables, given the true DAG, `total_effect` takes 5 ms and has an error of 0.077, and DoWhy's backdoor linear regression 3.3 s and 0.113, with the adjustment set it chooses by default.
+
 ## Against earlier versions
 
 GES and its scores were written inside fedcausal and went through three unreleased versions there before they moved here. The first was plain Python and the second compiled its counting, path checks and CPDAG completion. The same data and the same structure prior through both, on the same machine:
