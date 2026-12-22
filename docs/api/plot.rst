@@ -13,5 +13,9 @@ as any other.
    :template: function.rst
 
    plot.plot_graph
+   plot.plot_graphs
+   plot.plot_edges
+   plot.plot_effects
    plot.plot_trace
+   plot.set_style
    plot.layered_layout

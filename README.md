@@ -38,7 +38,7 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, a survey with mixed columns, gaps and an unobserved cause, and causal effects.
+Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, a survey with mixed columns, gaps and an unobserved cause, causal effects, and a real study from start to finish.
 
 ## The estimators
 
@@ -96,6 +96,8 @@ total_effect(bundle.truth, bundle.data, "PULMEMBOLUS", "SHUNT")
 possible_effects(model.cpdag_, bundle.data, "LVFAILURE", "HISTORY")
 ```
 
+`causalbase.plot` draws all of it: `plot_graph` and `plot_graphs` the networks, against the true one if it is known, `plot_edges` what `Bootstrap` counts, `plot_effects` the effects with their intervals and `plot_trace` how a search went.
+
 Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 samples of each of the 24 discrete networks of bnlearn's repository and of the 202 of bnRep, and keeps them in a local cache.
 
 ## Speed
@@ -105,7 +107,8 @@ The searches run in compiled code from end to end. On one thread of a server pro
 ## Documentation
 
 - [Getting started](https://ptorrijos99.github.io/causalbase/quickstart.html)
-- [Examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html), with figures, all of them on bundled or simulated data
+- [Examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html), with figures, from a first network to [a real study from start to finish](https://ptorrijos99.github.io/causalbase/auto_examples/12_real_study.html)
+- [Choose an estimator](https://ptorrijos99.github.io/causalbase/choosing.html): which one fits your data and your question
 - [Algorithms](https://ptorrijos99.github.io/causalbase/algorithms.html): what each search does and what its options change
 - [API reference](https://ptorrijos99.github.io/causalbase/api.html)
 - [Validation](https://ptorrijos99.github.io/causalbase/validation.html): what the test suite checks
@@ -146,8 +149,12 @@ The DOI always resolves to the latest version; every release also has its own DO
 - Chen, W., et al. (2025). Higher order cumulants-based method for direct and efficient causal discovery. *IEEE Transactions on Neural Networks and Learning Systems*.
 - Chickering, D. M. (1995). A transformational characterization of equivalent Bayesian network structures. *UAI '95*, 87-98.
 - Chickering, D. M. (2002). Optimal structure identification with greedy search. *Journal of Machine Learning Research*, 3, 507-554.
+- Colombo, D., & Maathuis, M. H. (2014). Order-independent constraint-based causal structure learning. *Journal of Machine Learning Research*, 15, 3741-3782.
 - Cussens, J. (2011). Bayesian network learning with cutting planes. *UAI '11*.
 - Friedman, N. (1997). Learning belief networks in the presence of missing values and hidden variables. *ICML '97*, 125-133.
+- Guo, F. R., & Perković, E. (2021). Minimal enumeration of all possible total effects in a Markov equivalence class. *PMLR* 130, 2395-2403.
+- Henckel, L., Perković, E., & Maathuis, M. H. (2022). Graphical criteria for efficient total effect estimation via adjustment in causal linear models. *Journal of the Royal Statistical Society: Series B*, 84(2), 579-599.
+- Huang, B., Zhang, K., Zhang, J., Ramsey, J., Sanchez-Romero, R., Glymour, C., & Schölkopf, B. (2020). Causal discovery from heterogeneous/nonstationary data. *Journal of Machine Learning Research*, 21(89), 1-53.
 - Nazaret, A., & Blei, D. (2024). Extremely greedy equivalence search. *UAI 2024*, PMLR 244, 2716-2745.
 - Puerta, J. M., Aledo, J. A., Gámez, J. A., & Laborda, J. D. (2021). Efficient and accurate structural fusion of Bayesian networks. *Information Fusion*, 66, 155-169.
 - Ramsey, J., Andrews, B., & Spirtes, P. (2025). Scalable causal discovery from recursive nonlinear data via truncated basis function scores and tests. *arXiv:2510.04276*.

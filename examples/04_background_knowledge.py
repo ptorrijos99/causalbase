@@ -8,11 +8,9 @@ do with each other. A :class:`~causalbase.Knowledge` holds it, and every
 estimator takes one.
 """
 
-import matplotlib.pyplot as plt
-
 from causalbase import GES, Knowledge, OrderSearch
 from causalbase.datasets import load_asia
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_graph, plot_graphs
 
 bundle = load_asia()
 frame = bundle.data.to_pandas()
@@ -26,14 +24,18 @@ frame = bundle.data.to_pandas()
 # group to an earlier one. The data alone leave the direction of some edges
 # open, and the order in time settles them.
 
-tiers = [["asia", "smoke"], ["tub", "lung", "bronc", "either"], ["xray", "dysp"]]
+tiers = [
+    ["asia", "smoke"],
+    ["tub", "lung", "bronc", "either"],
+    ["xray", "dysp"],
+]
 
 free = GES().fit(frame)
 timed = GES(knowledge=Knowledge(tiers=tiers)).fit(frame)
 
-fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), layout="constrained")
-plot_graph(free, truth=bundle.truth, ax=axes[0], title="No knowledge")
-plot_graph(timed, truth=bundle.truth, ax=axes[1], title="Order in time")
+plot_graphs(
+    [free, timed], truth=bundle.truth, labels=["No knowledge", "Order in time"]
+)
 
 # %%
 # Arcs
@@ -53,9 +55,12 @@ helped = GES(knowledge=knowledge).fit(frame)
 plot_graph(helped, truth=bundle.truth, title="Order in time and arcs")
 
 # %%
-# The same object serves any other estimator.
+# The same object serves any other estimator, and OrderSearch learns the same.
 
-print(OrderSearch(knowledge=knowledge, random_state=0).fit(frame).adjacency_)
+search = OrderSearch(
+    knowledge=knowledge, time_limit=None, max_iter=10, random_state=0
+)
+print(search.fit(frame).cpdag_ == helped.cpdag_)
 
 # %%
 # What is wrong costs score

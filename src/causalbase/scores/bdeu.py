@@ -308,6 +308,14 @@ class BICScore(_DiscreteScore):
     -----
     Not safe to share between threads, for the reasons given in
     :class:`BDeuScore`.
+
+    Examples
+    --------
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.scores import BICScore
+    >>> bundle = load_asia()
+    >>> round(BICScore(bundle.data).score_dag(bundle.truth), 1)
+    -11309.6
     """
 
     score_equivalent = True

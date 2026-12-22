@@ -9,14 +9,13 @@ kinds of column, ``missing="em"`` learns from the values that are there, and
 :class:`~causalbase.constraint.FCI` allows for causes that nobody recorded.
 """
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from causalbase import FCI, GES, PC
 from causalbase.graph import DAG, dag_to_pag
 from causalbase.metrics import shd
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_graphs
 
 # %%
 # The data
@@ -27,7 +26,17 @@ from causalbase.plot import plot_graph
 # whose effect on being treated is not linear. Genes, which the survey does not
 # have, raise both weight and glucose.
 
-names = ["Age", "Region", "Exercise", "Weight", "Pressure", "Treated", "Glucose", "Diet", "Genes"]
+names = [
+    "Age",
+    "Region",
+    "Exercise",
+    "Weight",
+    "Pressure",
+    "Treated",
+    "Glucose",
+    "Diet",
+    "Genes",
+]
 arcs = [(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (7, 6), (8, 3), (8, 6)]
 truth = DAG.from_edges(9, arcs)
 
@@ -35,7 +44,11 @@ rng = np.random.default_rng(0)
 n = 5000
 age = rng.normal(50, 12, n)
 region = rng.choice(["North", "Centre", "South"], n)
-slope = pd.Series(region).map({"North": 1.0, "Centre": 0.0, "South": -1.0}).to_numpy()
+slope = (
+    pd.Series(region)
+    .map({"North": 1.0, "Centre": 0.0, "South": -1.0})
+    .to_numpy()
+)
 exercise = 4 - 0.05 * (age - 50) + slope + rng.normal(size=n)
 genes = rng.normal(size=n)
 weight = 75 - 3 * (exercise - 4) + 4 * genes + rng.normal(0, 3, n)
@@ -46,7 +59,11 @@ glucose = 95 + 8 * (diet == "High sugar") + 5 * genes + rng.normal(0, 5, n)
 
 survey = pd.DataFrame(
     dict(
-        zip(names, [age, region, exercise, weight, pressure, treated, glucose, diet], strict=False)
+        zip(
+            names,
+            [age, region, exercise, weight, pressure, treated, glucose, diet],
+            strict=False,
+        )
     )
 )
 survey.head()
@@ -68,10 +85,7 @@ print(f"{len(gaps.dropna())} complete rows of {n}")
 
 ges = GES(criterion="mixed_bic", missing="em").fit(gaps)
 pc = PC(test="mixed", alpha=0.001, missing="em").fit(gaps)
-
-fig, axes = plt.subplots(1, 2, figsize=(12, 5), layout="constrained")
-plot_graph(ges, ax=axes[0], title="GES, mixed BIC")
-plot_graph(pc, ax=axes[1], title="PC, mixed test")
+plot_graphs([ges, pc], labels=["GES, mixed BIC", "PC, mixed test"])
 
 # %%
 # Allow for causes that are not there
@@ -82,7 +96,7 @@ plot_graph(pc, ax=axes[1], title="PC, mixed test")
 # causes both; a circle, that the data do not tell.
 
 fci = FCI(test="mixed", alpha=0.001, missing="em").fit(gaps)
-plot_graph(fci, title="FCI, mixed test")
+plot_graphs([fci], labels=["FCI, mixed test"])
 
 # %%
 # ``causes`` answers for each pair: True, False, or None when the data do not
@@ -90,11 +104,20 @@ plot_graph(fci, title="FCI, mixed test")
 
 pag = fci.pag_
 column = {name: i for i, name in enumerate(survey.columns)}
-for cause, effect in [("Weight", "Glucose"), ("Glucose", "Weight"), ("Weight", "Pressure")]:
-    print(f"{cause} causes {effect}: {pag.causes(column[cause], column[effect])}")
+for cause, effect in [
+    ("Weight", "Glucose"),
+    ("Glucose", "Weight"),
+    ("Weight", "Pressure"),
+]:
+    print(
+        f"{cause} causes {effect}: {pag.causes(column[cause], column[effect])}"
+    )
 
 # %%
 # Since the true graph is known here, ``dag_to_pag`` gives what FCI would learn
 # from tests that never err, with the genes left out.
 
-print("Edges that differ from the true PAG:", shd(dag_to_pag(truth, latent=[8]), pag))
+print(
+    "Edges that differ from the true PAG:",
+    shd(dag_to_pag(truth, latent=[8]), pag),
+)

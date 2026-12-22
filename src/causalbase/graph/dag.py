@@ -34,6 +34,17 @@ class DAG:
     num_edges : int
         Current number of directed edges in the graph.
 
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> dag = DAG.from_edges(3, [(0, 1), (2, 1)])
+    >>> sorted(dag.parents(1))
+    [0, 2]
+    >>> dag.edges()
+    [(0, 1), (2, 1)]
+    >>> dag.topological_order()
+    [0, 2, 1]
     """
 
     def __init__(self, num_nodes: int) -> None:

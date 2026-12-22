@@ -7,7 +7,6 @@ effects with a known graph, with one learned from the data, which leaves some
 directions open, and when a variable that matters was not measured.
 """
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -15,7 +14,7 @@ from causalbase import XGES
 from causalbase.effects import adjustment_set, possible_effects, total_effect
 from causalbase.exceptions import NotIdentifiedError
 from causalbase.graph import DAG
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_effects, plot_graph
 
 # %%
 # The data
@@ -26,7 +25,9 @@ from causalbase.plot import plot_graph
 # units an hour, part of it by way of weight.
 
 names = ["Stress", "Sleep", "Coffee", "Exercise", "Weight", "Salt", "Pressure"]
-truth = DAG.from_edges(7, [(0, 1), (0, 2), (0, 6), (1, 4), (1, 6), (3, 4), (4, 6), (5, 6)])
+truth = DAG.from_edges(
+    7, [(0, 1), (0, 2), (0, 6), (1, 4), (1, 6), (3, 4), (4, 6), (5, 6)]
+)
 
 rng = np.random.default_rng(0)
 n = 1000
@@ -36,10 +37,16 @@ coffee = 2 + 0.7 * stress + rng.normal(0, 0.8, n)
 exercise = 3 + rng.normal(size=n)
 weight = 75 - 1.0 * (sleep - 7) - 1.5 * (exercise - 3) + rng.normal(0, 1.5, n)
 salt = 8 + rng.normal(size=n)
-pressure = 120 + 2 * stress - 1.2 * (sleep - 7) + 0.8 * (weight - 75) + salt + rng.normal(0, 2, n)
-study = pd.DataFrame(
-    dict(zip(names, [stress, sleep, coffee, exercise, weight, salt, pressure], strict=True))
+pressure = (
+    120
+    + 2 * stress
+    - 1.2 * (sleep - 7)
+    + 0.8 * (weight - 75)
+    + salt
+    + rng.normal(0, 2, n)
 )
+columns = [stress, sleep, coffee, exercise, weight, salt, pressure]
+study = pd.DataFrame(np.column_stack(columns), columns=names)
 
 # %%
 # With a known graph
@@ -80,22 +87,25 @@ for effect in possible_effects(model.cpdag_, study, "Sleep", "Pressure"):
     print(effect)
 
 # %%
-# The same for every variable, next to the true effects:
+# :func:`~causalbase.plot.plot_effects` draws them for every variable, with
+# their confidence intervals. The red ticks, added by hand, are the true effects:
+# one of the possible effects is always near.
 
-true = {"Stress": 3.6, "Sleep": -2, "Coffee": 0, "Exercise": -1.2, "Weight": 0.8, "Salt": 1}
-fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
-for row, cause in enumerate(true):
-    for effect in possible_effects(model.cpdag_, study, cause, "Pressure"):
-        low, high = effect.interval()
-        ax.plot([low, high], [row, row], color="#4C72B0", lw=2)
-        ax.plot(effect.value, row, "o", color="#4C72B0", label="Possible effect")
-    ax.plot(true[cause], row, "x", color="#C44E52", ms=9, mew=2, label="True effect")
-ax.axvline(0, color="grey", lw=1)
-ax.set_yticks(range(len(true)), true)
-ax.invert_yaxis()
-ax.set_xlabel("Effect on pressure, per unit")
-handles = dict(zip(*reversed(ax.get_legend_handles_labels()), strict=True))
-ax.legend(handles.values(), handles.keys())
+true = {
+    "Stress": 3.6,
+    "Sleep": -2,
+    "Coffee": 0,
+    "Exercise": -1.2,
+    "Weight": 0.8,
+    "Salt": 1,
+}
+effects = {
+    cause: possible_effects(model.cpdag_, study, cause, "Pressure")
+    for cause in true
+}
+ax = plot_effects(effects)
+for row, value in enumerate(true.values()):
+    ax.plot([value, value], [row - 0.3, row + 0.3], color="#d92f3c", zorder=5)
 
 # %%
 # When something was not measured
@@ -108,3 +118,5 @@ try:
     total_effect(truth, study, "Sleep", "Pressure", exclude=["Stress"])
 except NotIdentifiedError as error:
     print(error)
+
+# sphinx_gallery_thumbnail_number = 2

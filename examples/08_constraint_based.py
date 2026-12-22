@@ -12,14 +12,13 @@ the index explains dependences that pooling the domains would turn into
 spurious edges.
 """
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from causalbase import CDNOD, PC
 from causalbase.datasets import load_alarm
 from causalbase.graph import DAG, PDAG
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_graph, plot_graphs
 
 # %%
 # PC on discrete data
@@ -66,35 +65,26 @@ frame = pd.DataFrame(values, columns=names)
 # the region, which makes them dependent given everything else, and PC joins
 # them with an edge the network does not have. CD-NOD, given the region of
 # each row, keeps that dependence where it belongs, on the region, and the
-# changes orient every edge.
+# changes orient every edge. The colours compare both with the true network:
+# without v-structures, PC cannot orient any of its edges.
 
 pooled = PC().fit(frame)
 cdnod = CDNOD().fit(frame, region)
 print("Mechanisms that change:", cdnod.changing_)
 
-augmented = PDAG(5)
-for u, v in [*truth.edges(), (4, 0), (4, 2)]:
-    augmented.add_directed(u, v)
 directed = PDAG(4)
 for u, v in truth.edges():
     directed.add_directed(u, v)
-
-# The same place for each variable in every panel, the region above Rain.
-pos = np.array([[0.0, 3.0], [0.0, 2.0], [-1.4, 1.0], [0.0, 0.0]])
-fig, axes = plt.subplots(1, 3, figsize=(12, 4.2), layout="constrained")
-plot_graph(pooled, truth=truth, pos=pos, ax=axes[0], title="PC, regions pooled")
-plot_graph(cdnod, truth=directed, pos=pos, ax=axes[1], title="CD-NOD")
-plot_graph(
-    cdnod.augmented_cpdag_,
-    names=[*names, "Region"],
-    truth=augmented,
-    pos=np.vstack([pos, [-1.4, 3.0]]),
-    ax=axes[2],
-    title="CD-NOD, with the region",
+plot_graphs(
+    [pooled, cdnod], truth=directed, labels=["PC, regions pooled", "CD-NOD"]
 )
 
 # %%
-# The colours compare each panel with the true class. Pooled, PC's best is the
-# class of a network without v-structures, all of it undirected; CD-NOD's
-# class is a single DAG, since nothing causes the region and every edge at it
-# points out.
+# ``augmented_cpdag_`` has the region too, as the last node, with an arc to each
+# variable whose mechanism changes.
+
+plot_graph(
+    cdnod.augmented_cpdag_,
+    names=[*names, "Region"],
+    title="CD-NOD, with the region",
+)

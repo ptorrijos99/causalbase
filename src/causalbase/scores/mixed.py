@@ -63,6 +63,20 @@ class MixedBICScore(FamilyScore):
 
     Not safe to share between threads, since it caches every family it
     computes; use one score per thread.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from causalbase.data import as_mixed
+    >>> from causalbase.scores import MixedBICScore
+    >>> dose = np.random.default_rng(0).normal(size=500)
+    >>> table = pd.DataFrame(
+    ...     {"dose": dose, "ill": np.where(abs(dose) > 1, "yes", "no")}
+    ... )
+    >>> score = MixedBICScore(as_mixed(table))
+    >>> score.local_score(1, [0]) > score.local_score(1, [])  # not a line
+    True
     """
 
     score_equivalent = True

@@ -19,6 +19,25 @@ def dag_to_cpdag(dag: DAG) -> PDAG:
     """Return the CPDAG of `dag`: its compelled edges directed, the rest undirected.
 
     Uses Chickering's (1995) edge-labelling algorithm.
+
+    Parameters
+    ----------
+    dag : DAG
+        Any DAG of the class.
+
+    Returns
+    -------
+    PDAG
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, dag_to_cpdag
+    >>> chain = dag_to_cpdag(DAG.from_edges(3, [(0, 1), (1, 2)]))
+    >>> chain.undirected_edges()  # no direction is certain
+    [(0, 1), (1, 2)]
+    >>> collider = dag_to_cpdag(DAG.from_edges(3, [(0, 1), (2, 1)]))
+    >>> collider.directed_edges()
+    [(0, 1), (2, 1)]
     """
     return PDAG.from_adjacency(cpdag_of_dag(dag.adjacency().view(np.uint8)))
 

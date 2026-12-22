@@ -39,6 +39,7 @@ extensions = [
 templates_path = ["_templates"]
 exclude_patterns = ["_build", "_templates", "superpowers", "Thumbs.db", ".DS_Store"]
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 
 # -- Autodoc / numpydoc -----------------------------------------------------
 
@@ -105,6 +106,21 @@ html_theme_options = {
     "show_toc_level": 2,
     "footer_start": ["copyright"],
 }
+# These pages have no section of their own to navigate.
+html_sidebars = dict.fromkeys(
+    [
+        "install",
+        "quickstart",
+        "choosing",
+        "bring-your-own-data",
+        "datasets",
+        "algorithms",
+        "validation",
+        "benchmarks",
+        "citing",
+    ],
+    [],
+)
 html_context = {
     "default_mode": "auto",
     "github_user": "ptorrijos99",

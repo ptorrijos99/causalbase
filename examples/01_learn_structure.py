@@ -6,7 +6,9 @@ Learn a structure and draw it
 structure from discrete observations. It takes a DataFrame, an array or a
 :class:`~causalbase.data.DiscreteDataset`, and every distinct value of a column
 is one level. The data here are 5000 rows sampled from asia, a small network of
-lung disease, so the answer can be checked against the network they came from.
+lung disease (``dysp`` is shortness of breath, ``tub`` tuberculosis, ``bronc``
+bronchitis, and ``either`` whether there is tuberculosis or lung cancer), so the
+answer can be checked against the network they came from.
 """
 
 from causalbase import GES

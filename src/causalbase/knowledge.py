@@ -88,11 +88,18 @@ class Knowledge:
     >>> import causalbase as cb
     >>> from causalbase.datasets import load_asia
     >>> knowledge = cb.Knowledge(
-    ...     tiers=[["asia", "smoke"], ["tub", "lung", "bronc", "either"], ["xray", "dysp"]],
+    ...     tiers=[
+    ...         ["asia", "smoke"],
+    ...         ["tub", "lung", "bronc", "either"],
+    ...         ["xray", "dysp"],
+    ...     ],
     ...     required_arcs=[("asia", "tub")],
     ... )
     >>> model = cb.GES(knowledge=knowledge).fit(load_asia().data)
-    >>> int(model.adjacency_.loc["asia", "tub"]), int(model.adjacency_.loc["tub", "asia"])
+    >>> (
+    ...     int(model.adjacency_.loc["asia", "tub"]),
+    ...     int(model.adjacency_.loc["tub", "asia"]),
+    ... )
     (1, 0)
 
     Notes

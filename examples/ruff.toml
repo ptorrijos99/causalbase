@@ -1,0 +1,6 @@
+# The gallery shows the code in a column of this width.
+extend = "../pyproject.toml"
+line-length = 79
+
+[lint.pycodestyle]
+max-line-length = 84

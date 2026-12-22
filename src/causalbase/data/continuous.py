@@ -52,6 +52,15 @@ class ContinuousDataset:
     -----
     Non-finite values are rejected: the cumulant estimators have no notion of
     a missing entry.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.data import ContinuousDataset
+    >>> values = np.array([[1.5, 2.0], [0.5, 3.0]])
+    >>> data = ContinuousDataset(values, ["dose", "risk"])
+    >>> data.names
+    ('dose', 'risk')
     """
 
     values: npt.NDArray[np.float64]
@@ -169,7 +178,25 @@ class ContinuousDataset:
 
 
 def as_continuous(X: ContinuousDataset | pd.DataFrame | npt.ArrayLike) -> ContinuousDataset:
-    """Return `X` as a :class:`ContinuousDataset`; array columns are named ``x0, x1, ...``."""
+    """Return `X` as a :class:`ContinuousDataset`.
+
+    Parameters
+    ----------
+    X : ContinuousDataset, pandas.DataFrame or array-like
+        The table. Array columns are named ``x0, x1, ...``.
+
+    Returns
+    -------
+    ContinuousDataset
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from causalbase.data import as_continuous
+    >>> as_continuous(pd.DataFrame({"dose": [1, 2], "risk": [0.1, 0.4]})).values
+    array([[1. , 0.1],
+           [2. , 0.4]])
+    """
     return as_continuous_sites([X])[0]
 
 
@@ -191,6 +218,14 @@ def as_continuous_sites(
     ------
     ValueError
         If there are no sites, or their variables differ.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.data import as_continuous_sites
+    >>> north, south = as_continuous_sites([np.zeros((10, 3)), np.ones((5, 3))])
+    >>> north.names, len(south.values)
+    (('x0', 'x1', 'x2'), 5)
     """
     if len(sites) == 0:
         raise ValueError("expected at least one site")

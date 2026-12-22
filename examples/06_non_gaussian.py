@@ -9,22 +9,30 @@ from effect, and :class:`~causalbase.lingam.RCD` learns the whole DAG: the
 causal order of the variables, and the coefficient of each edge.
 """
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from causalbase import GES, RCD
 from causalbase.graph import DAG
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_graphs
 
-edges = [(0, 1, 0.9), (1, 2, -0.8), (0, 3, 0.7), (3, 4, 0.8), (2, 5, 0.6), (4, 5, -0.7)]
+edges = [
+    (0, 1, 0.9),
+    (1, 2, -0.8),
+    (0, 3, 0.7),
+    (3, 4, 0.8),
+    (2, 5, 0.6),
+    (4, 5, -0.7),
+]
 truth = DAG.from_edges(6, [(u, v) for u, v, _ in edges])
 
 rng = np.random.default_rng(0)
 noise = rng.laplace(size=(5000, 6))
 values = np.zeros_like(noise)
 for v in range(6):
-    values[:, v] = noise[:, v] + sum(w * values[:, u] for u, c, w in edges if c == v)
+    values[:, v] = noise[:, v] + sum(
+        w * values[:, u] for u, c, w in edges if c == v
+    )
 frame = pd.DataFrame(values, columns=[f"X{i + 1}" for i in range(6)])
 
 # %%
@@ -35,9 +43,7 @@ frame = pd.DataFrame(values, columns=[f"X{i + 1}" for i in range(6)])
 ges = GES(criterion="gaussian_bic").fit(frame)
 rcd = RCD().fit(frame)
 
-fig, axes = plt.subplots(1, 2, figsize=(9, 4.8), layout="constrained")
-plot_graph(ges, truth=truth, ax=axes[0], title="GES, Gaussian BIC")
-plot_graph(rcd, truth=truth, ax=axes[1], title="RCD")
+plot_graphs([ges, rcd], truth=truth, labels=["GES, Gaussian BIC", "RCD"])
 
 # %%
 # The causal order and the coefficients, close to those of the model.

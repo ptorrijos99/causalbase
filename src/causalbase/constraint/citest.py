@@ -255,7 +255,9 @@ class FisherZ(CITest):
     >>> from causalbase.constraint import FisherZ
     >>> rng = np.random.default_rng(0)
     >>> z = rng.normal(size=1000)
-    >>> x = np.column_stack([z + rng.normal(size=1000), z + rng.normal(size=1000), z])
+    >>> x = np.column_stack(
+    ...     [z + rng.normal(size=1000), z + rng.normal(size=1000), z]
+    ... )
     >>> test = FisherZ(x)
     >>> test.pvalue(0, 1) < 0.01, test.pvalue(0, 1, [2]) > 0.01
     (True, True)
@@ -431,7 +433,7 @@ class GSquare(ChiSquare):
     >>> from causalbase.datasets import load_asia
     >>> data = load_asia().data
     >>> test = GSquare(data)
-    >>> smoke, lung, either = (data.names.index(v) for v in ("smoke", "lung", "either"))
+    >>> smoke, lung, either = map(data.names.index, ("smoke", "lung", "either"))
     >>> test.pvalue(smoke, lung) < 0.01, test.pvalue(smoke, either, [lung]) > 0.05
     (True, True)
     """
@@ -480,9 +482,15 @@ class MixedTest(CITest):
     >>> rng = np.random.default_rng(0)
     >>> x = rng.normal(size=1000)
     >>> data = pd.DataFrame({"x": x, "square": x**2 + rng.normal(size=1000)})
-    >>> data["sign"] = np.where(x + rng.normal(size=1000) > 0, "positive", "negative")
+    >>> data["sign"] = np.where(
+    ...     x + rng.normal(size=1000) > 0, "positive", "negative"
+    ... )
     >>> test = MixedTest(data)
-    >>> test.pvalue(0, 1) < 0.01, test.pvalue(0, 2) < 0.01, test.pvalue(1, 2, [0]) > 0.01
+    >>> (
+    ...     test.pvalue(0, 1) < 0.01,
+    ...     test.pvalue(0, 2) < 0.01,
+    ...     test.pvalue(1, 2, [0]) > 0.01,
+    ... )
     (True, True, True)
     """
 
@@ -677,6 +685,18 @@ def make_ci_test(
     ValueError
         If `name` is not one of :data:`CI_TESTS`, or `n_jobs` is neither a
         positive integer nor -1.
+
+    Examples
+    --------
+    >>> from causalbase.constraint import make_ci_test
+    >>> from causalbase.datasets import load_asia
+    >>> data = load_asia().data
+    >>> test = make_ci_test("chisq", data)
+    >>> smoke, lung, bronc = map(data.names.index, ("smoke", "lung", "bronc"))
+    >>> test.pvalue(lung, bronc, []) < 0.05
+    True
+    >>> test.pvalue(lung, bronc, [smoke]) < 0.05
+    False
     """
     if name == "fisherz":
         return FisherZ(data, n_jobs)  # type: ignore[arg-type]

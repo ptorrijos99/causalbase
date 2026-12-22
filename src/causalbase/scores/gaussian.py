@@ -142,6 +142,17 @@ class GaussianBICScore(_GaussianScore):
     -----
     Not safe to share between threads, since it caches every family it
     computes; use one score per thread.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.data import as_continuous
+    >>> from causalbase.scores import GaussianBICScore
+    >>> x = np.random.default_rng(0).normal(size=(500, 2))
+    >>> x[:, 1] += x[:, 0]
+    >>> score = GaussianBICScore(as_continuous(x))
+    >>> score.local_score(1, [0]) > score.local_score(1, [])
+    True
     """
 
     score_equivalent = True

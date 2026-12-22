@@ -143,7 +143,9 @@ class OrderSearch(ScoreEstimator):
     --------
     >>> from causalbase import OrderSearch
     >>> from causalbase.datasets import load_asia
-    >>> model = OrderSearch(max_iter=5, time_limit=None, random_state=0).fit(load_asia().data)
+    >>> model = OrderSearch(max_iter=5, time_limit=None, random_state=0).fit(
+    ...     load_asia().data
+    ... )
     >>> model.cpdag_
     PDAG(num_nodes=8, directed=..., undirected=...)
     """
@@ -312,7 +314,9 @@ class FLOP(ScoreEstimator):
     --------
     >>> from causalbase import FLOP
     >>> from causalbase.datasets import load_asia
-    >>> model = FLOP(max_iter=3, time_limit=None, random_state=0).fit(load_asia().data)
+    >>> model = FLOP(max_iter=3, time_limit=None, random_state=0).fit(
+    ...     load_asia().data
+    ... )
     >>> model.n_iter_
     3
     """

@@ -86,6 +86,21 @@ class DiscreteDataset:
 
     `names`, `cardinalities` and `categories` are immutable and shared by every
     `subset`, so all sites split from one dataset agree on the variables.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from causalbase.data import as_discrete
+    >>> table = pd.DataFrame(
+    ...     {"smokes": ["yes", "no", "yes"], "age": ["old", "old", "young"]}
+    ... )
+    >>> data = as_discrete(table)
+    >>> data.names, data.categories
+    (('smokes', 'age'), (('no', 'yes'), ('old', 'young')))
+    >>> data.values
+    array([[1, 0],
+           [0, 0],
+           [1, 1]], dtype=int32)
     """
 
     values: npt.NDArray[np.int32]
@@ -315,6 +330,17 @@ def as_discrete(
     ------
     ValueError
         If a value is not among the given `categories`.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from causalbase.data import as_discrete
+    >>> table = pd.DataFrame({"smokes": ["yes", "no", "yes"]})
+    >>> as_discrete(table).values.ravel()  # no is 0
+    array([1, 0, 1], dtype=int32)
+    >>> table = pd.DataFrame({"smokes": ["yes", "yes"]})
+    >>> as_discrete(table, [["no", "yes"]]).values.ravel()
+    array([1, 1], dtype=int32)
     """
     if isinstance(X, DiscreteDataset):
         if categories is None or X.categories == tuple(tuple(c) for c in categories):
@@ -342,6 +368,16 @@ def as_discrete_sites(sites: Sequence[DiscreteLike]) -> list[DiscreteDataset]:
     ------
     ValueError
         If there are no sites, or their columns differ.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from causalbase.data import as_discrete_sites
+    >>> north = pd.DataFrame({"stage": ["I", "II"]})
+    >>> south = pd.DataFrame({"stage": ["II", "III"]})
+    >>> sites = as_discrete_sites([north, south])
+    >>> [site.values.ravel().tolist() for site in sites]
+    [[0, 1], [1, 2]]
     """
     if len(sites) == 0:
         raise ValueError("expected at least one site")

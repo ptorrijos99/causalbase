@@ -216,6 +216,17 @@ def shd(g1: DAG | PDAG | PAG, g2: DAG | PDAG | PAG) -> int:
         If `g1` and `g2` have a different number of nodes.
     TypeError
         If only one is a PAG.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, dag_to_cpdag
+    >>> from causalbase.metrics import shd
+    >>> true = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> learned = DAG.from_edges(3, [(1, 0), (1, 2)])
+    >>> shd(true, learned)  # one arc is reversed
+    1
+    >>> shd(dag_to_cpdag(true), dag_to_cpdag(learned))  # but the class is the same
+    0
     """
     if g1.num_nodes != g2.num_nodes:
         raise ValueError(f"node count mismatch: {g1.num_nodes} != {g2.num_nodes}")
@@ -244,6 +255,15 @@ def shd_skeleton(g1: DAG, g2: DAG) -> int:
     ------
     ValueError
         If `g1` and `g2` have a different number of nodes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import shd_skeleton
+    >>> true = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> learned = DAG.from_edges(3, [(1, 0), (0, 2)])
+    >>> shd_skeleton(true, learned)
+    2
     """
     if g1.num_nodes != g2.num_nodes:
         raise ValueError(f"node count mismatch: {g1.num_nodes} != {g2.num_nodes}")
@@ -271,6 +291,14 @@ def smhd_graphs(m1: npt.ArrayLike, m2: npt.ArrayLike) -> int:
     ------
     ValueError
         If `m1` and `m2` have different shapes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, moralize
+    >>> from causalbase.metrics import smhd_graphs
+    >>> moral = moralize(DAG.from_edges(3, [(0, 2), (1, 2)]))
+    >>> smhd_graphs(moralize(DAG(3)), moral)
+    3
     """
     a = np.asarray(m1, dtype=bool)
     b = np.asarray(m2, dtype=bool)
@@ -299,6 +327,15 @@ def smhd(g1: DAG, g2: DAG) -> int:
     ------
     ValueError
         If `g1` and `g2` have a different number of nodes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import smhd
+    >>> true = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> learned = DAG.from_edges(3, [(0, 1), (2, 1)])
+    >>> smhd(true, learned)
+    1
     """
     if g1.num_nodes != g2.num_nodes:
         raise ValueError(f"node count mismatch: {g1.num_nodes} != {g2.num_nodes}")
@@ -324,6 +361,16 @@ def edge_scores(true: DAG, est: DAG) -> EdgeScores:
     ------
     ValueError
         If `true` and `est` have a different number of nodes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import edge_scores
+    >>> true = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> learned = DAG.from_edges(3, [(1, 0), (1, 2)])
+    >>> scores = edge_scores(true, learned)
+    >>> scores.f1_skel, scores.f1  # without directions, and with them
+    (1.0, 0.5)
     """
     if true.num_nodes != est.num_nodes:
         raise ValueError(f"node count mismatch: {true.num_nodes} != {est.num_nodes}")

@@ -17,7 +17,7 @@ causalbase learns the structure of Bayesian networks from data. It has ten estim
 | {class}`~causalbase.constraint.CDNOD` | The same, plus a domain, site or time index | The graph and the variables whose mechanisms change with the index |
 | {class}`~causalbase.constraint.FCI` | The same as PC, with common causes that may not be in the data | A PAG, which tells causes from latent common causes |
 
-All but RCD learn from tables with missing values too, with `missing="em"`.
+All but RCD learn from tables with missing values too, with `missing="em"`. {class}`~causalbase.resampling.Bootstrap` says how far to trust each edge, and [`causalbase.effects`](api/effects) how much one variable changes another in the learned graph. [Choose an estimator](choosing.md) helps to pick one.
 
 ```python
 from causalbase import GES
@@ -47,6 +47,13 @@ Learning across sites that cannot share their data is the job of [fedcausal](htt
 Installation and a first structure, measured against the true network.
 :::
 
+:::{grid-item-card} Choose an estimator
+:link: choosing
+:link-type: doc
+
+Which one fits your data and your question.
+:::
+
 :::{grid-item-card} Algorithms
 :link: algorithms
 :link-type: doc
@@ -65,7 +72,7 @@ Parameters, attributes and methods of every class and function.
 :link: auto_examples/index
 :link-type: doc
 
-Eleven worked examples, each with its figures.
+Twelve worked examples with their figures, among them a real study from start to finish.
 :::
 ::::
 
@@ -76,6 +83,7 @@ Eleven worked examples, each with its figures.
 
 install
 quickstart
+choosing
 ```
 
 ```{toctree}

@@ -365,7 +365,9 @@ def hill_climbing(
     >>> from causalbase.datasets import load_asia
     >>> from causalbase.scores import BDeuScore
     >>> from causalbase.search import hill_climbing
-    >>> result = hill_climbing(BDeuScore(load_asia().data), n_restarts=2, random_state=0)
+    >>> result = hill_climbing(
+    ...     BDeuScore(load_asia().data), n_restarts=2, random_state=0
+    ... )
     >>> result.info["climbs"]
     3
     """

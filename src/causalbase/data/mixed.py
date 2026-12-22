@@ -227,6 +227,15 @@ def as_mixed(
     Returns
     -------
     MixedDataset
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from causalbase.data import as_mixed
+    >>> table = pd.DataFrame({"age": [31, 47, 52], "sex": ["F", "M", "F"]})
+    >>> data = as_mixed(table)
+    >>> data.categories  # None for an amount
+    (None, ('F', 'M'))
     """
     if categories is None:
         if isinstance(X, MixedDataset):

@@ -45,6 +45,15 @@ class PDAG:
     -----
     Unlike :class:`DAG`, ``add_directed`` does not check for cycles. A directed
     cycle surfaces only when :meth:`to_dag` finds no consistent extension.
+
+    Examples
+    --------
+    >>> from causalbase.graph import PDAG
+    >>> pdag = PDAG(3)
+    >>> pdag.add_directed(0, 1)
+    >>> pdag.add_undirected(1, 2)
+    >>> pdag.directed_edges(), pdag.undirected_edges()
+    ([(0, 1)], [(1, 2)])
     """
 
     def __init__(self, num_nodes: int) -> None:

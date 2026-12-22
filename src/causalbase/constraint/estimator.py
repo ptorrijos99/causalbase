@@ -497,7 +497,7 @@ class CDNOD(_ConstraintEstimator):
     >>> from causalbase import CDNOD
     >>> rng = np.random.default_rng(0)
     >>> c = np.repeat([0, 1], 1000)
-    >>> x0 = rng.normal(size=2000) + 2.0 * c  # its mechanism changes between the domains
+    >>> x0 = rng.normal(size=2000) + 2.0 * c  # its mechanism changes
     >>> x1 = 0.8 * x0 + rng.normal(size=2000)
     >>> model = CDNOD().fit(np.column_stack([x0, x1]), c)
     >>> model.changing_, model.cpdag_.directed_edges()

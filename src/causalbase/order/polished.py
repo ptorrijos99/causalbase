@@ -386,7 +386,9 @@ def order_search(
     >>> from causalbase.datasets import load_asia
     >>> from causalbase.order import order_search
     >>> from causalbase.scores import BDeuScore
-    >>> result = order_search(BDeuScore(load_asia().data), max_iter=3, random_state=0)
+    >>> result = order_search(
+    ...     BDeuScore(load_asia().data), max_iter=3, random_state=0
+    ... )
     >>> result.n_iter
     3
     """

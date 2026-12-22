@@ -280,6 +280,16 @@ def rcd(
     ValueError
         If `method`, `order`, `pruning` or `lambda_selection` is not one of the
         allowed values, or ``order=4`` is asked of third-order statistics.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.lingam import cumulants_from_sums, moment_sums, rcd
+    >>> x = np.random.default_rng(0).laplace(size=(2000, 3))
+    >>> x[:, 1] += 0.9 * x[:, 2]
+    >>> x[:, 0] += 0.8 * x[:, 1]
+    >>> rcd(cumulants_from_sums([moment_sums(x)])).causal_order
+    (2, 1, 0)
     """
     _check_estimation(pruning, lambda_selection)
     if method not in _METHODS:
@@ -407,5 +417,14 @@ def rcd_exact(
     Notes
     -----
     ``p - 1`` passes over the data, where :func:`rcd` makes one.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.lingam import rcd_exact
+    >>> x = np.random.default_rng(0).laplace(size=(2000, 2))
+    >>> x[:, 0] += 0.9 * x[:, 1]
+    >>> rcd_exact(x).causal_order
+    (1, 0)
     """
     return _exact_from_blocks([x], order, pruning, lambda_selection, knowledge)

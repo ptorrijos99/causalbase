@@ -144,6 +144,14 @@ def fusion(dags: Sequence[DAG], order: Sequence[int]) -> DAG:
     ValueError
         If there is no DAG, they differ in the number of nodes, or `order`
         is not a permutation of the variables.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import fusion
+    >>> dags = [DAG.from_edges(3, [(0, 1)]), DAG.from_edges(3, [(2, 1)])]
+    >>> fusion(dags, order=[0, 2, 1]).edges()
+    [(0, 1), (2, 1)]
     """
     adjs = _stack(dags)
     sigma = _order(order, adjs.shape[1])
@@ -171,6 +179,14 @@ def minimal_imap(dag: DAG, order: Sequence[int]) -> DAG:
     ------
     ValueError
         If `order` is not a permutation of the variables.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import minimal_imap
+    >>> collider = DAG.from_edges(3, [(0, 1), (2, 1)])
+    >>> minimal_imap(collider, order=[1, 0, 2]).edges()  # one arc more
+    [(0, 2), (1, 0), (1, 2)]
     """
     return fusion([dag], order)
 
@@ -398,6 +414,16 @@ def smallest_fusion(
     -----
     The search is exhaustive on parts of up to 62 variables; larger parts go
     straight to the solver.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import smallest_fusion
+    >>> chain = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> collider = DAG.from_edges(3, [(0, 1), (2, 1)])
+    >>> result = smallest_fusion([chain, collider])
+    >>> result.size, result.optimal
+    (3, True)
     """
     adjs = _stack(dags)
     n = adjs.shape[1]
@@ -465,6 +491,17 @@ def fsim(
     ------
     ValueError
         If `g1` and `g2` have a different number of nodes.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import fsim
+    >>> chain = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> collider = DAG.from_edges(3, [(0, 1), (2, 1)])
+    >>> fsim(chain, DAG.from_edges(3, [(2, 1), (1, 0)])).value  # the same class
+    0
+    >>> fsim(chain, collider).value
+    2
     """
     result = smallest_fusion(
         [g1, g2], exact=exact, search_budget=search_budget, time_limit=time_limit

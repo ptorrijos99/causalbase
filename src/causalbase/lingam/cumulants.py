@@ -91,6 +91,17 @@ def moment_sums(x: npt.NDArray[np.float64], order: int = 4) -> MomentSums:
 
         - ``m31`` : ``(p, p)`` -- Σ cᵢ³ cⱼ; its diagonal is Σ cᵢ⁴.
         - ``m22`` : ``(p, p)`` -- Σ cᵢ² cⱼ².
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.lingam import cumulants_from_sums, moment_sums
+    >>> x = np.random.default_rng(0).normal(size=(100, 2))
+    >>> whole = cumulants_from_sums([moment_sums(x)])
+    >>> north, south = moment_sums(x[:40]), moment_sums(x[40:])
+    >>> sites = cumulants_from_sums([north, south])  # no rows are shared
+    >>> np.allclose(whole["c4"], sites["c4"])
+    True
     """
     if order not in (3, 4):
         raise ValueError(f"order must be 3 or 4, got {order!r}")

@@ -91,6 +91,8 @@ docs = [
   "sphinx-copybutton>=0.5",
   # The examples draw their figures with causalbase.plot.
   "matplotlib>=3.7",
+  # One of them learns from a dataset of scikit-learn.
+  "scikit-learn>=1.1",
 ]
 [tool.hatch.version]
 path = "src/causalbase/__init__.py"
@@ -108,6 +110,11 @@ artifacts = [
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+
+[tool.ruff.format]
+# The API reference shows the examples in a column of this width.
+docstring-code-format = true
+docstring-code-line-length = 75
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "NPY", "SIM", "D"]

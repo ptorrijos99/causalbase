@@ -59,6 +59,19 @@ def log_likelihood(
     ------
     ValueError
         If the datasets do not share their variables, or their levels.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.io import forward_sample
+    >>> from causalbase.scores import log_likelihood
+    >>> bundle = load_asia()
+    >>> test = forward_sample(bundle.network, n=1000, seed=1)
+    >>> round(log_likelihood(bundle.truth, bundle.data, test), 1)
+    -2215.2
+    >>> round(log_likelihood(DAG(8), bundle.data, test), 1)  # without any arc
+    -2960.7
     """
     if train.names != test.names:
         raise ValueError(f"test has variables {test.names}, expected {train.names}")

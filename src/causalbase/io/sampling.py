@@ -66,6 +66,17 @@ def forward_sample(bn: DiscreteBN, n: int, seed: int) -> DiscreteDataset:
     DiscreteDataset
         The samples, with variables in `bn`'s order and levels coded in
         sorted order, as `DiscreteDataset.from_csv` does.
+
+    Examples
+    --------
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.io import forward_sample
+    >>> data = forward_sample(load_asia().network, n=3, seed=0)
+    >>> data.to_pandas()[["smoke", "lung", "dysp"]]
+      smoke lung dysp
+    0    no   no   no
+    1   yes   no   no
+    2   yes   no  yes
     """
     rng = np.random.default_rng(seed)
     num_nodes = len(bn.names)

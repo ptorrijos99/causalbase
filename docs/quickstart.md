@@ -42,7 +42,7 @@ The value is exact, over every order of the variables. On pairs of sparse graphs
 
 ## See it
 
-`plot_graph` draws the learned graph in layers, every arrow pointing down, an edge the data cannot orient without an arrowhead. Given the true network it colours each edge: blue if it is right, yellow if it is in the wrong direction, red if it should not be there, and dashed grey if it is missing.
+`plot_graph` draws the learned graph in layers, every arrow pointing down, an edge the data cannot orient without an arrowhead. Given the true network it colours each edge: blue if it is right, orange if it is in the wrong direction, red if it should not be there, and dashed grey if it is missing.
 
 ```python
 from causalbase.plot import plot_graph
@@ -55,7 +55,7 @@ plot_graph(model, truth=bundle.truth)
 :width: 640px
 ```
 
-`plot_trace` draws the best score of one or more searches over time, and `DAG.to_dot` and `PDAG.to_dot` write a graph for Graphviz. The figures need matplotlib (`pip install "causalbase[plot]"`).
+`plot_graphs` puts several graphs side by side with every variable in the same place, and `plot_trace` draws the best score of one or more searches over time. `plot_edges` and `plot_effects` draw what `Bootstrap` and `causalbase.effects` return, and `set_style` gives your own matplotlib figures the same look. `DAG.to_dot` and `PDAG.to_dot` write a graph for Graphviz. The figures need matplotlib (`pip install "causalbase[plot]"`).
 
 ## Other searches
 
@@ -108,6 +108,7 @@ from causalbase import Bootstrap
 model = Bootstrap(GES(), n_resamples=100, random_state=0, n_jobs=-1).fit(bundle.data)
 model.edges_  # each edge found, its frequency and that of each direction
 model.graph(0.8)  # the edges in at least 80 % of the graphs
+model.graph(0.8, agreement=0.9)  # with a direction only where over 90 % of those agree
 ```
 
 ## How much one variable changes another
@@ -158,4 +159,4 @@ result.dag, result.cpdag, result.score, result.n_iter, result.info
 
 ## Next
 
-[Algorithms](algorithms.md) explains every option, and [Bring your own data](bring-your-own-data.md) what the estimators accept.
+[Choose an estimator](choosing.md) says which one fits each kind of data and question. [A real study from start to finish](auto_examples/12_real_study.rst) goes through the whole analysis of a table with no known answer. [Algorithms](algorithms.md) explains every option, and [Bring your own data](bring-your-own-data.md) what the estimators accept.

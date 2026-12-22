@@ -85,6 +85,10 @@ def make_score(
         Highest power of the amounts, for ``"mixed_bic"``; see
         :class:`MixedBICScore`.
 
+    Returns
+    -------
+    FamilyScore
+
     Raises
     ------
     ValueError
@@ -92,6 +96,16 @@ def make_score(
         the score's, or a parameter is out of the score's range.
     TypeError
         If `data` is not the kind of dataset the score takes.
+
+    Examples
+    --------
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.scores import make_score
+    >>> from causalbase.search import ges
+    >>> bundle = load_asia()
+    >>> result = ges(make_score("bdeu", bundle.data, ess=10))
+    >>> len(result.dag.edges())
+    10
     """
     from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
     from causalbase.data._incomplete import Incomplete

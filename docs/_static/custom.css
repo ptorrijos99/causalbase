@@ -1,0 +1,9 @@
+/* Room under the figures of the examples, and wide enough for their code. */
+.sphx-glr-single-img,
+.sphx-glr-horizontal {
+  margin-bottom: 1.25rem;
+}
+
+.bd-main .bd-content .bd-article-container {
+  max-width: 66rem;
+}

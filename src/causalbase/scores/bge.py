@@ -77,9 +77,14 @@ class BGeScore(_GaussianScore):
     >>> from causalbase.scores import BGeScore
     >>> rng = np.random.default_rng(0)
     >>> x = rng.normal(size=500)
-    >>> data = ContinuousDataset(np.column_stack([x, x + rng.normal(size=500)]), ["x", "y"])
+    >>> data = ContinuousDataset(
+    ...     np.column_stack([x, x + rng.normal(size=500)]), ["x", "y"]
+    ... )
     >>> score = BGeScore(data)
-    >>> forward, backward = DAG.from_edges(2, [(0, 1)]), DAG.from_edges(2, [(1, 0)])
+    >>> forward, backward = (
+    ...     DAG.from_edges(2, [(0, 1)]),
+    ...     DAG.from_edges(2, [(1, 0)]),
+    ... )
     >>> bool(np.isclose(score.score_dag(forward), score.score_dag(backward)))
     True
     """

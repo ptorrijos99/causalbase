@@ -12,7 +12,7 @@ from causalbase import FLOP, GES, XGES, HillClimbing, OrderSearch
 from causalbase.datasets import load_insurance
 from causalbase.graph import dag_to_cpdag
 from causalbase.metrics import shd
-from causalbase.plot import plot_graph
+from causalbase.plot import plot_graph, plot_trace
 
 bundle = load_insurance()
 truth = dag_to_cpdag(bundle.truth)
@@ -32,7 +32,9 @@ estimators = {
 }
 for name, model in estimators.items():
     model.fit(bundle.data)
-    print(f"{name:14s} BDeu {model.score_:10.1f}   SHD {shd(truth, model.cpdag_):3d}")
+    print(
+        f"{name:14s} BDeu {model.score_:10.1f}   SHD {shd(truth, model.cpdag_):3d}"
+    )
 
 # %%
 # The same comparison, drawn for the worst and the best of them. Given the true
@@ -42,12 +44,20 @@ for name, model in estimators.items():
 # grey dashes for those the search missed.
 
 hill = estimators["Hill climbing"]
-plot_graph(hill, truth=bundle.truth, title=f"Hill climbing: SHD {shd(truth, hill.cpdag_)}")
+plot_graph(
+    hill,
+    truth=bundle.truth,
+    title=f"Hill climbing: SHD {shd(truth, hill.cpdag_)}",
+)
 
 # %%
 
 order = estimators["OrderSearch"]
-plot_graph(order, truth=bundle.truth, title=f"OrderSearch: SHD {shd(truth, order.cpdag_)}")
+plot_graph(
+    order,
+    truth=bundle.truth,
+    title=f"OrderSearch: SHD {shd(truth, order.cpdag_)}",
+)
 
 # %%
 # Hill climbing adds one arc at a time over DAGs and stops at the first
@@ -57,8 +67,6 @@ plot_graph(order, truth=bundle.truth, title=f"OrderSearch: SHD {shd(truth, order
 # ``trace_`` records, for the searches that iterate, when the best score
 # improved: ``(seconds, iteration, score)``, which
 # :func:`~causalbase.plot.plot_trace` draws.
-
-from causalbase.plot import plot_trace
 
 plot_trace(
     [estimators["OrderSearch"], estimators["FLOP"]],

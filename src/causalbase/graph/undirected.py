@@ -40,6 +40,14 @@ def moralize(dag: DAG) -> npt.NDArray[np.bool_]:
     np.ndarray
         A symmetric, hollow boolean adjacency matrix of shape
         ``(dag.num_nodes, dag.num_nodes)`` representing the moral graph.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, moralize
+    >>> moralize(DAG.from_edges(3, [(0, 2), (1, 2)])).astype(int)  # 0 - 1
+    array([[0, 1, 1],
+           [1, 0, 1],
+           [1, 1, 0]])
     """
     directed = dag.adjacency()
     moral: npt.NDArray[np.bool_] = directed | directed.T
@@ -68,6 +76,12 @@ def mcs_order(adj: npt.NDArray[np.bool_]) -> list[int]:
     -------
     list[int]
         A permutation of ``range(adj.shape[0])``: the MCS visitation order.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, mcs_order, moralize
+    >>> mcs_order(moralize(DAG.from_edges(4, [(0, 1), (1, 2), (2, 3)])))
+    [0, 1, 2, 3]
     """
     n = adj.shape[0]
     numbered = [False] * n
@@ -108,6 +122,17 @@ def fill_in(adj: npt.NDArray[np.bool_], order: list[int]) -> npt.NDArray[np.bool
     np.ndarray
         A new symmetric boolean adjacency matrix: a chordal (triangulated)
         supergraph of `adj`. The input `adj` is not modified.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from causalbase.graph import fill_in, mcs_order
+    >>> square = np.zeros((4, 4), dtype=bool)
+    >>> for u, v in [(0, 1), (1, 2), (2, 3), (3, 0)]:
+    ...     square[u, v] = square[v, u] = True
+    >>> chordal = fill_in(square, mcs_order(square))
+    >>> np.argwhere(np.triu(chordal & ~square)).tolist()  # the chord it adds
+    [[0, 2]]
     """
     n = len(order)
     filled = adj.copy()
@@ -144,6 +169,13 @@ def maximal_cliques(adj: npt.NDArray[np.bool_], order: list[int]) -> list[frozen
     list[frozenset[int]]
         The maximal cliques of the graph. No returned clique is a subset of
         another.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG, maximal_cliques, mcs_order, moralize
+    >>> moral = moralize(DAG.from_edges(4, [(0, 2), (1, 2), (2, 3)]))
+    >>> [sorted(clique) for clique in maximal_cliques(moral, mcs_order(moral))]
+    [[0, 1, 2], [2, 3]]
     """
     n = len(order)
     candidates: list[frozenset[int]] = []
@@ -187,6 +219,13 @@ def treewidth(dag: DAG) -> int:
     -------
     int
         The bound; ``0`` for a graph with no edges.
+
+    Examples
+    --------
+    >>> from causalbase.datasets import load_alarm
+    >>> from causalbase.graph import treewidth
+    >>> treewidth(load_alarm().truth)
+    6
     """
     moral = moralize(dag)
     triangulated = fill_in(moral, mcs_order(moral))

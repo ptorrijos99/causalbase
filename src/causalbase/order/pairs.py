@@ -64,6 +64,22 @@ def pair_polish(
     -------
     tuple
         The DAG, the score gained and the number of pair moves applied.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.data import as_discrete
+    >>> from causalbase.order import pair_polish
+    >>> from causalbase.scores import BDeuScore
+    >>> bits = np.random.default_rng(0).integers(0, 2, size=(500, 2))
+    >>> table = pd.DataFrame(
+    ...     {"a": bits[:, 0], "b": bits[:, 1], "xor": bits.sum(axis=1) % 2}
+    ... )
+    >>> dag, gain, pairs = pair_polish(BDeuScore(as_discrete(table)), DAG(3))
+    >>> pairs, len(dag.edges())  # neither parent helps alone
+    (1, 2)
     """
     engine = engine_of(score)
     n = len(dag.topological_order())

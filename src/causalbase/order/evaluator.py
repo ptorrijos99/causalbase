@@ -147,6 +147,17 @@ class OrderScorer:
         paths in the slots (``memo_slots`` per node) are not counted.
     n_evicted : int
         Cache entries dropped to keep within `cache_mb`.
+
+    Examples
+    --------
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.order import OrderScorer
+    >>> from causalbase.scores import BDeuScore
+    >>> bundle = load_asia()
+    >>> scorer = OrderScorer(BDeuScore(bundle.data))
+    >>> order = bundle.truth.topological_order()
+    >>> scorer.score(order).total > scorer.score(order[::-1]).total
+    True
     """
 
     def __init__(
