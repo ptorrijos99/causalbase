@@ -8,6 +8,7 @@ import pytest
 
 from causalbase import GES, PC, RCD, Bootstrap, OrderSearch
 from causalbase.data import as_discrete
+from causalbase.datasets import load_asia
 from causalbase.exceptions import NotFittedError
 from causalbase.graph import PDAG
 
@@ -190,3 +191,17 @@ def test_its_graph_can_be_drawn():
     model = Bootstrap(PC(), n_resamples=5, random_state=0).fit(_collider(200, 0))
     ax = plot_graph(model)
     assert {t.get_text() for t in ax.texts} >= set(model.feature_names_in_)
+
+
+def test_a_direction_needs_the_agreement_asked_for():
+    """Arrows one way in 7 of the 10 graphs with the edge, and the other in 3."""
+    model = Bootstrap(GES(), n_resamples=10, random_state=0).fit(load_asia().data)
+    model._edges = np.array([[0.0, 1.0], [1.0, 0.0]])
+    model._arrows = np.array([[0.0, 0.7], [0.3, 0.0]])
+    model.n_features_in_ = 2
+    assert model.graph(0.5).directed_edges() == [(0, 1)]
+    assert model.graph(0.5, agreement=0.6).directed_edges() == [(0, 1)]
+    assert model.graph(0.5, agreement=0.7).undirected_edges() == [(0, 1)]
+    for wrong in (0.4, 1.0):
+        with pytest.raises(ValueError, match="agreement"):
+            model.graph(0.5, agreement=wrong)

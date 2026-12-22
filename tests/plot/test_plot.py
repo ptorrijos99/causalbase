@@ -12,11 +12,20 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt  # noqa: E402
 
-from causalbase import GES, Knowledge, OrderSearch  # noqa: E402
+from causalbase import GES, Bootstrap, Knowledge, OrderSearch  # noqa: E402
 from causalbase.datasets import load_alarm, load_asia, load_insurance  # noqa: E402
+from causalbase.effects import possible_effects, total_effect  # noqa: E402
+from causalbase.exceptions import NotFittedError  # noqa: E402
 from causalbase.graph import DAG, PAG, PDAG, dag_to_cpdag, dag_to_pag  # noqa: E402
 from causalbase.metrics import compare_edges, shd  # noqa: E402
-from causalbase.plot import layered_layout, plot_graph, plot_trace  # noqa: E402
+from causalbase.plot import (  # noqa: E402
+    layered_layout,
+    plot_edges,
+    plot_effects,
+    plot_graph,
+    plot_graphs,
+    plot_trace,
+)
 from causalbase.plot._layout import NODE_HEIGHT, compute_layout  # noqa: E402
 from causalbase.plot._route import route, rows_of  # noqa: E402
 from causalbase.plot._style import label_widths  # noqa: E402
@@ -175,7 +184,11 @@ def test_plot_trace_says_when_an_estimator_is_not_fitted():
 def test_plot_trace_takes_traces_read_back_as_lists():
     # A trace saved to JSON comes back as lists, not tuples.
     ax = plot_trace([[[0.0, 0, -10.0], [0.5, 1, -8.0]], [[0.0, 0, -9.0]]], labels=["A", "B"])
-    assert len(ax.get_legend().get_texts()) == 2
+    # Each line has its name at its end, and a legend only if the names would touch.
+    assert [text.get_text() for text in ax.texts] == ["A", "B"]
+    assert ax.get_legend() is None
+    close = plot_trace([[[0.0, 0, -10.0]], [[0.0, 0, -8.0]], [[0.0, 0, -8.0]]])
+    assert len(close.get_legend().get_texts()) == 3
 
 
 def _sampled(curve: np.ndarray) -> np.ndarray:
@@ -309,3 +322,105 @@ def test_every_edge_of_a_pag_has_a_place_in_the_layout() -> None:
     marks = np.where(~np.eye(5, dtype=bool), 1, 0)  # all circles, which no order fits
     pos = layered_layout(PAG(marks))
     assert len({tuple(p) for p in pos.tolist()}) == 5
+
+
+def test_plot_graphs_puts_each_variable_in_the_same_place() -> None:
+    bundle = load_asia()
+    ges, few = GES().fit(bundle.data), GES().fit(bundle.data.to_pandas().iloc[:300])
+    axes = plot_graphs([ges, few], truth=bundle.truth, labels=["All rows", "300 rows"])
+    assert [ax.get_title() for ax in axes] == ["All rows", "300 rows"]
+    first, second = ({t.get_text(): t.get_position() for t in ax.texts} for ax in axes)
+    names = set(bundle.data.names)
+    assert {k: first[k] for k in names} == {k: second[k] for k in names}
+    assert len({ax.get_xlim() for ax in axes}) == len({ax.get_ylim() for ax in axes}) == 1
+    # One legend for all, and the count of each kind under each title.
+    figure = axes[0].figure
+    assert len(figure.legends) == 1
+    assert all(ax.get_legend() is None for ax in axes)
+    assert any("7 correct, 1 missing" in t for t in first)
+
+
+def test_plot_graphs_draws_at_full_size_and_wraps() -> None:
+    models = [GES().fit(load_asia().data)] * 5
+    axes = plot_graphs(models)
+    assert [ax.get_title() for ax in axes] == ["GES"] * 5
+    figure = axes[0].figure
+    width, height = figure.get_size_inches()
+    assert width <= 10.01
+    # An inch of the drawing is an inch of the figure.
+    for ax in axes:
+        box, (left, right) = ax.get_position(), ax.get_xlim()
+        assert box.width * width == pytest.approx(right - left)
+    assert len({round(ax.get_position().y0, 6) for ax in axes}) == 2
+    assert len({round(ax.get_position().y0, 6) for ax in plot_graphs(models, columns=1)}) == 5
+
+
+def test_plot_graphs_refuses_what_it_cannot_line_up() -> None:
+    with pytest.raises(ValueError, match="no graphs"):
+        plot_graphs([])
+    with pytest.raises(ValueError, match="same nodes"):
+        plot_graphs([DAG(3), DAG(4)])
+    with pytest.raises(ValueError, match="labels"):
+        plot_graphs([DAG(3)], labels=["A", "B"])
+    with pytest.raises(ValueError, match="columns"):
+        plot_graphs([DAG(3)], columns=0)
+
+
+def test_plot_edges_splits_each_bar_by_direction() -> None:
+    model = Bootstrap(GES(), n_resamples=10, random_state=0).fit(load_asia().data)
+    ax = plot_edges(model, top=5)
+    table = model.edges_.head(5)
+    assert len(ax.get_yticklabels()) == 5
+    ends = {}
+    for patch in ax.patches:
+        ends.setdefault(round(patch.get_y(), 6), []).append(patch.get_x() + patch.get_width())
+    assert sorted(max(v) for v in ends.values()) == pytest.approx(sorted(table["frequency"]))
+    first = table.iloc[0]
+    assert ax.get_yticklabels()[0].get_text().split()[::2] == [first["from"], first["to"]]
+    with pytest.raises(NotFittedError):
+        plot_edges(Bootstrap(GES()))
+    with pytest.raises(TypeError, match="Bootstrap"):
+        plot_edges(GES())
+    with pytest.raises(ValueError, match="top"):
+        plot_edges(model, top=0)
+
+
+def test_plot_effects_draws_every_possible_effect_and_its_interval() -> None:
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=300)
+    X = np.column_stack([a, a + rng.normal(size=300), rng.normal(size=300)])
+    pdag = PDAG(3)
+    pdag.add_undirected(0, 1)
+    possible = possible_effects(pdag, X, 0, 1)
+    single = total_effect(DAG.from_edges(3, [(2, 1)]), X, 2, 1)
+    ax = plot_effects({"A": possible, "C": single})
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["A", "C"]
+    dots = [line for line in ax.lines if line.get_marker() == "o" and len(line.get_xdata()) == 1]
+    assert sorted(line.get_xdata()[0] for line in dots) == pytest.approx(
+        sorted([*(e.value for e in possible), single.value])
+    )
+    spans = [tuple(line.get_xdata()) for line in ax.lines if len(line.get_xdata()) == 2]
+    assert any(span == pytest.approx(single.interval()) for span in spans)
+    with pytest.raises(ValueError, match="no effects"):
+        plot_effects({})
+    with pytest.raises(ValueError, match="level"):
+        plot_effects({"C": single}, level=2)
+
+
+def test_the_new_figures_draw_on_the_axes_they_are_given() -> None:
+    _, (left, right) = plt.subplots(1, 2)
+    model = Bootstrap(GES(), n_resamples=3, random_state=0).fit(load_asia().data)
+    assert plot_edges(model, ax=left) is left
+    effect = total_effect(
+        DAG.from_edges(2, [(0, 1)]), np.random.default_rng(0).random((9, 2)), 0, 1
+    )
+    assert plot_effects({"A": effect}, ax=right) is right
+
+
+def test_a_title_wider_than_the_graph_is_not_cut() -> None:
+    title = "A title much wider than the graph under it"
+    for ax in (plot_graph(DAG(2), title=title), *plot_graphs([DAG(2)] * 2, labels=[title] * 2)):
+        figure = ax.figure
+        box = ax.title.get_window_extent(figure.canvas.get_renderer())
+        room = ax.get_window_extent()
+        assert room.x0 <= box.x0 and box.x1 <= room.x1

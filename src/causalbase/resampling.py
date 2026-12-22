@@ -89,7 +89,9 @@ class Bootstrap(Estimator):
     --------
     >>> from causalbase import GES, Bootstrap
     >>> from causalbase.datasets import load_asia
-    >>> model = Bootstrap(GES(), n_resamples=20, random_state=0).fit(load_asia().data)
+    >>> model = Bootstrap(GES(), n_resamples=20, random_state=0).fit(
+    ...     load_asia().data
+    ... )
     >>> float(model.edge_frequencies_.loc["tub", "either"])
     1.0
     """
@@ -227,18 +229,35 @@ class Bootstrap(Estimator):
         rows.sort(key=lambda row: -row[2])
         return pd.DataFrame(rows, columns=["from", "to", "frequency", "forward", "backward"])
 
-    def graph(self, threshold: float) -> PDAG:
+    def graph(self, threshold: float, agreement: float = 0.5) -> PDAG:
         """Return what `graph_` would be with another `threshold`.
 
         An arrow that would close a directed cycle with more frequent ones
         stays an edge without direction.
+
+        Parameters
+        ----------
+        threshold : float
+            How frequent an edge has to be.
+        agreement : float, default=0.5
+            Of the graphs with the edge, the fraction that has to be exceeded
+            by those with the same arrow for the edge to have a direction. At
+            0.9, an edge whose direction flips in a fifth of them has none.
+
+        Returns
+        -------
+        PDAG
         """
         self._check_fitted("edge_frequencies_")
         _check_threshold(threshold)
+        if not 0.5 <= agreement < 1:
+            raise ValueError(f"agreement must be at least 0.5 and less than 1, got {agreement!r}")
         E, A = self._edges, self._arrows
         n = self.n_features_in_
         kept = [(i, j) for i, j in np.argwhere(np.triu(E) > 0).tolist() if E[i, j] >= threshold]
-        arrows = [(u, v) for i, j in kept for u, v in ((i, j), (j, i)) if 2 * A[u, v] > E[u, v]]
+        arrows = [
+            (u, v) for i, j in kept for u, v in ((i, j), (j, i)) if A[u, v] > agreement * E[u, v]
+        ]
         arrows.sort(key=lambda a: (-A[a], a))
         reaches = np.eye(n, dtype=bool)
         graph = PDAG(n)

@@ -16,10 +16,14 @@ __all__ = [
     "PANEL",
     "SERIES",
     "STATUS",
+    "arrow",
     "escaped",
     "font",
     "label_widths",
+    "new_axes",
     "pyplot",
+    "set_style",
+    "settle",
 ]
 
 FONT_SIZE = 9.0
@@ -30,7 +34,7 @@ INK = "#1c2430"
 MUTED = "#5d6675"
 """Axis labels and ticks."""
 
-PANEL = "#eef1f6"
+PANEL = "#f1f4f9"
 """Behind the lines of a plot, with a white grid."""
 
 NODE_FILL = "#e8edf5"
@@ -110,3 +114,109 @@ def label_widths(labels: Sequence[str]) -> np.ndarray:
             for label in labels
         ]
     return np.array([max(0.46, width + 0.24) for width in text])
+
+
+def _rc() -> dict[str, Any]:
+    """Return the settings of matplotlib that give a chart the look of the package."""
+    from cycler import cycler
+
+    family = font()
+    fonts: dict[str, Any] = {}
+    if family:
+        fonts = {"font.family": "sans-serif"}
+        fonts["font.sans-serif"] = [family["family"], "DejaVu Sans"]
+    return {
+        **fonts,
+        "font.size": FONT_SIZE,
+        "text.color": INK,
+        "axes.facecolor": PANEL,
+        "axes.edgecolor": MUTED,
+        "axes.labelcolor": MUTED,
+        "axes.labelsize": FONT_SIZE * 1.05,
+        "axes.labelpad": 7.0,
+        "axes.titlesize": FONT_SIZE * 1.3,
+        "axes.titleweight": "bold",
+        "axes.titlecolor": INK,
+        "axes.titlelocation": "left",
+        "axes.titlepad": 10.0,
+        "axes.prop_cycle": cycler(color=SERIES),
+        "axes.axisbelow": True,
+        "axes.grid": True,
+        "grid.color": "white",
+        "grid.linewidth": 1.2,
+        **{f"axes.spines.{side}": False for side in ("left", "right", "top", "bottom")},
+        "xtick.color": MUTED,
+        "ytick.color": MUTED,
+        "xtick.labelsize": FONT_SIZE,
+        "ytick.labelsize": FONT_SIZE,
+        "xtick.major.size": 0.0,
+        "ytick.major.size": 0.0,
+        "xtick.minor.size": 0.0,
+        "ytick.minor.size": 0.0,
+        "xtick.major.pad": 6.0,
+        "ytick.major.pad": 6.0,
+        "lines.linewidth": 2.0,
+        "lines.solid_capstyle": "round",
+        "lines.solid_joinstyle": "round",
+        "legend.frameon": False,
+        "legend.fontsize": FONT_SIZE,
+        "legend.labelcolor": INK,
+        "figure.constrained_layout.use": True,
+    }
+
+
+def set_style() -> None:
+    """Give every matplotlib figure from here on the look of the ones of this module.
+
+    It sets matplotlib's defaults for the session, as ``seaborn.set_theme``
+    does, so that the figures you draw yourself match those of
+    :mod:`causalbase.plot`. ``matplotlib.rcdefaults()`` undoes it. The functions
+    of this module do not need it.
+
+    Raises
+    ------
+    ImportError
+        If matplotlib is not installed (``pip install "causalbase[plot]"``).
+
+    Examples
+    --------
+    >>> from causalbase.plot import set_style
+    >>> set_style()
+    """
+    pyplot().rcParams.update(_rc())
+
+
+def new_axes(size: tuple[float, float], grid: str = "both") -> Any:
+    """Return the axes of a new figure in the style of the package."""
+    plt = pyplot()
+    with plt.rc_context(_rc()):
+        _, ax = plt.subplots(figsize=size)
+        ax.grid(False)
+        ax.grid(True, axis=grid)
+        # The ticks still to come copy these ones, made with the font of the style.
+        ax.xaxis.get_major_ticks(1)
+        ax.yaxis.get_major_ticks(1)
+    return ax
+
+
+def settle(ax: Any) -> None:
+    """Give the font of the style to the texts of `ax` that were made without it."""
+    family = font()
+    legend = ax.get_legend()
+    texts = [ax.xaxis.label, ax.yaxis.label, *ax.texts]
+    texts += [*ax.get_xticklabels(), *ax.get_yticklabels()]
+    for text in texts:
+        text.set(**family)
+    if legend is not None:
+        legend.set_frame_on(False)
+        for text in legend.get_texts():
+            text.set(fontsize=FONT_SIZE, color=INK, **family)
+
+
+def arrow(directed: bool) -> str:
+    """Return what goes between two names: an arrow, or a dash for an edge without direction."""
+    import matplotlib as mpl
+
+    if mpl.rcParams["text.usetex"]:
+        return "$" + chr(92) + ("rightarrow$" if directed else "relbar$")
+    return chr(0x2192) if directed else chr(0x2013)

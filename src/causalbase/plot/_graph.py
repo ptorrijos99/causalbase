@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from causalbase.plot._route import route, rows_of
 from causalbase.plot._style import (
     FONT_SIZE,
     INK,
+    MUTED,
     NODE_EDGE,
     NODE_FILL,
     STATUS,
@@ -30,12 +32,38 @@ if TYPE_CHECKING:
     import numpy.typing as npt
     from matplotlib.axes import Axes
 
-__all__ = ["plot_graph"]
+__all__ = ["plot_graph", "plot_graphs"]
 
 _MAX_SIZE = (14.0, 10.0)
 _HEAD_LENGTH = 0.095
 _HEAD_WIDTH = 0.08
 _CIRCLE = 0.032
+_MARGIN = 0.25
+_TITLE_ROOM = 0.35
+_TITLE_SIZE = 1.3
+"""Of the title, against the rest of the texts."""
+_ERROR_ROOM = 0.22
+_PAGE = 10.0
+"""How wide the panels of :func:`plot_graphs` may be together, in inches."""
+
+
+@dataclass
+class _Drawing:
+    """What there is to draw of one graph, in inches."""
+
+    labels: list[str]
+    xy: npt.NDArray[np.float64]
+    widths: npt.NDArray[np.float64]
+    edges: list[tuple[int, int, tuple[int, int], str]]
+    curves: list[npt.NDArray[np.float64]]
+    counts: dict[str, int]
+    names_of: dict[str, str]
+
+    def corners(self) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Return the lower left and upper right corners of it all."""
+        half = np.column_stack([self.widths / 2, np.full(len(self.widths), NODE_HEIGHT / 2)])
+        reach = np.vstack([self.xy - half, self.xy + half, *self.curves])
+        return reach.min(axis=0) - _MARGIN, reach.max(axis=0) + _MARGIN
 
 
 def _resolve(graph: Any) -> tuple[DAG | PDAG | PAG, Sequence[str] | None, Knowledge | None]:
@@ -171,13 +199,207 @@ def plot_graph(
     >>> ax = plot_graph(GES().fit(bundle.data), truth=bundle.truth)
     """
     plt = pyplot()
-    from matplotlib.collections import PolyCollection
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Circle, FancyBboxPatch, PathPatch
-    from matplotlib.path import Path
-    from matplotlib.patheffects import withStroke
-
     family = font()
+    drawing = _prepare(graph, truth, names, pos)
+    lo, hi = drawing.corners()
+    extent = hi - lo
+    # The legend in one row, at full size: about 2 inches per entry.
+    legend_width = 8.0 if truth is not None else 0.0
+    columns = 4
+    if ax is None:
+        legend_room = 0.45 if truth is not None else 0.0
+        title_room = _TITLE_ROOM if title else 0.0
+        need = extent + np.array([0.0, legend_room + title_room])
+        need[0] = max(need[0], legend_width, _title_width(title))
+        scale = min(1.0, _MAX_SIZE[0] / need[0], _MAX_SIZE[1] / need[1])
+        fig = plt.figure(figsize=tuple(np.maximum(need * scale, 1.0)))
+        ax = fig.add_axes((0.0, 0.0, 1.0, 1.0 - title_room / need[1]))
+    else:
+        box = ax.get_position()
+        fw, fh = _size(ax)
+        wide, high = box.width * fw, box.height * fh
+        columns = 4 if 0.8 * legend_width <= wide else 2
+        room = (0.4 if columns == 4 else 0.55) if truth is not None else 0.0
+        scale = max(min(1.2, wide / extent[0], (high - room) / extent[1]), 0.05)
+        legend_room = room / scale
+    text_scale = min(max(scale, 0.8), 1.0)  # of the legend and the title
+    ax.set_xlim(lo[0], hi[0])
+    ax.set_ylim(lo[1] - legend_room, hi[1])
+    _paint(ax, drawing, scale)
+    if truth is not None:
+        ax.legend(
+            handles=_handles(
+                {f"{drawing.names_of[k]} ({n})": k for k, n in drawing.counts.items()}
+            ),
+            loc="lower center",
+            borderaxespad=0.6,
+            bbox_to_anchor=(0.5, 0.0),
+            ncol=columns,
+            **_legend_style(text_scale),
+        )
+    if title:
+        ax.set_title(
+            title,
+            fontsize=FONT_SIZE * _TITLE_SIZE * text_scale,
+            fontweight="bold",
+            color=INK,
+            **family,
+        )
+    return ax
+
+
+def plot_graphs(
+    graphs: Sequence[DAG | PDAG | PAG | Any],
+    *,
+    truth: DAG | PDAG | PAG | None = None,
+    names: Sequence[str] | None = None,
+    labels: Sequence[str] | None = None,
+    columns: int | None = None,
+) -> list[Axes]:
+    """Draw several graphs over the same variables side by side.
+
+    Each is drawn as :func:`plot_graph` does, with every variable in the same
+    place in all of them, so that what differs is what one sees. With `truth`,
+    the edges are coloured against it, and each panel counts its own.
+
+    Parameters
+    ----------
+    graphs : sequence of DAG, PDAG, PAG or fitted estimators
+        The graphs to compare, over the same variables in the same order.
+    truth : DAG, PDAG or PAG, optional
+        The true graph, as in :func:`plot_graph`. The variables are placed as
+        it lays them out or, without it, as the first graph does.
+    names : sequence of str, optional
+        A label per node; by default the variable names of each estimator, or
+        the node indices.
+    labels : sequence of str, optional
+        The title of each panel; by default the class name of an estimator.
+    columns : int, optional
+        Panels per row; by default as many as fit in a page.
+
+    Returns
+    -------
+    list of matplotlib.axes.Axes
+        The axes of each graph, in their order, in one new figure.
+
+    Raises
+    ------
+    ValueError
+        If there are no graphs, they do not have the same nodes, `labels` does
+        not have one entry per graph, or `columns` is not positive.
+    TypeError
+        If one of them is not a graph nor a fitted estimator, or some are PAGs
+        and `truth` is not one nor a DAG.
+    ImportError
+        If matplotlib is not installed (``pip install "causalbase[plot]"``).
+
+    Examples
+    --------
+    >>> from causalbase import GES, PC
+    >>> from causalbase.datasets import load_asia
+    >>> from causalbase.plot import plot_graphs
+    >>> bundle = load_asia()
+    >>> models = [GES().fit(bundle.data), PC(test="chisq").fit(bundle.data)]
+    >>> axes = plot_graphs(models, truth=bundle.truth)
+    """
+    plt = pyplot()
+    family = font()
+    graphs = list(graphs)
+    if not graphs:
+        raise ValueError("there are no graphs to draw")
+    found = [_resolve(graph) for graph in graphs]
+    if len({graph.num_nodes for graph, _, _ in found}) > 1:
+        raise ValueError("the graphs must be over the same nodes")
+    if labels is None:
+        own = isinstance(graphs[0], (DAG, PDAG, PAG))
+        labels = ["" if own else type(graph).__name__ for graph in graphs]
+    elif len(labels) != len(graphs):
+        raise ValueError(f"labels has {len(labels)} entries for {len(graphs)} graphs")
+    if columns is not None and columns < 1:
+        raise ValueError(f"columns must be positive, got {columns}")
+
+    arranged, found_names, _ = found[0]
+    shown = check_names(names if names is not None else found_names, arranged.num_nodes)
+    if truth is not None and truth.num_nodes == arranged.num_nodes:
+        arranged = truth
+    pos = compute_layout(arranged, [str(x) for x in shown]).pos[: len(shown)]
+    drawings = [_prepare(graph, truth, names, pos) for graph in graphs]
+    corners = [drawing.corners() for drawing in drawings]
+    lo = np.min([low for low, _ in corners], axis=0)
+    hi = np.max([high for _, high in corners], axis=0)
+    title_room = _TITLE_ROOM * any(labels) + _ERROR_ROOM * (truth is not None)
+    # Room for the texts over each panel, whose middle the drawings share.
+    texts = [_title_width(label) for label in labels]
+    texts += [_title_width(_errors(drawing)) / _TITLE_SIZE for drawing in drawings]
+    spare = max(0.0, max(texts) - float(hi[0] - lo[0])) / 2
+    lo[0], hi[0] = lo[0] - spare, hi[0] + spare
+
+    width, height = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+    if columns is None:
+        columns = max(1, int(_PAGE // width))
+    columns = min(columns, len(graphs))
+    n_rows = -(-len(graphs) // columns)
+    scale = min(1.0, _MAX_SIZE[0] / (columns * width), _MAX_SIZE[1] / height)
+    width, height = width * scale, height * scale
+    kinds = [k for k in STATUS if any(drawing.counts.get(k) for drawing in drawings)]
+    legend_room = 0.45 if kinds else 0.0
+    total = max(columns * width, 1.6 * len(kinds)), n_rows * (height + title_room) + legend_room
+    fig = plt.figure(figsize=total)
+    left = (total[0] - columns * width) / 2
+    axes = []
+    for i, (drawing, label) in enumerate(zip(drawings, labels, strict=True)):
+        row, column = divmod(i, columns)
+        bottom = total[1] - (row + 1) * (height + title_room)
+        ax = fig.add_axes(
+            (
+                (left + column * width) / total[0],
+                bottom / total[1],
+                width / total[0],
+                height / total[1],
+            )
+        )
+        ax.set_xlim(lo[0], hi[0])
+        ax.set_ylim(lo[1], hi[1])
+        _paint(ax, drawing, scale)
+        if truth is not None:
+            ax.text(
+                0.5,
+                1.0,
+                _errors(drawing),
+                transform=ax.transAxes,
+                ha="center",
+                va="bottom",
+                fontsize=FONT_SIZE,
+                color=MUTED,
+                **family,
+            )
+        if label:
+            ax.set_title(
+                label,
+                fontsize=FONT_SIZE * _TITLE_SIZE,
+                fontweight="bold",
+                color=INK,
+                pad=72 * _ERROR_ROOM + 2 if truth is not None else 4,
+                **family,
+            )
+        axes.append(ax)
+    if kinds:
+        fig.legend(
+            handles=_handles({drawings[0].names_of[k]: k for k in kinds}),
+            loc="lower center",
+            ncol=len(kinds),
+            **_legend_style(1.0),
+        )
+    return axes
+
+
+def _prepare(
+    graph: Any,
+    truth: DAG | PDAG | PAG | None,
+    names: Sequence[str] | None,
+    pos: npt.ArrayLike | None,
+) -> _Drawing:
+    """Return the nodes and edges to draw, each in its place."""
     drawn, found_names, known = _resolve(graph)
     n = drawn.num_nodes
     if n == 0:
@@ -226,35 +448,25 @@ def plot_graph(
     pairs = [(u, v) for u, v, _, _ in edges]
     rows = rows_of(xy[:, 1])
     curves = _direct(xy, widths, pairs) if rows is None else route(xy, widths, rows, pairs)
+    names_of = {
+        "correct": "Correct",
+        "misoriented": "Wrong marks" if isinstance(drawn, PAG) else "Wrong direction",
+        "extra": "Extra",
+        "missing": "Missing",
+    }
+    return _Drawing(labels, xy, widths, edges, curves, counts, names_of)
 
-    # How much the drawing must shrink to fit: text and lines shrink with it.
-    half = np.column_stack([widths / 2, np.full(n, NODE_HEIGHT / 2)])
-    reach = np.vstack([xy - half, xy + half, *curves])
-    lo, hi = reach.min(axis=0), reach.max(axis=0)
-    margin = 0.25
-    extent = hi - lo + 2 * margin
-    # The legend in one row, at full size: about 2 inches per entry.
-    legend_width = 8.0 if truth is not None else 0.0
-    columns = 4
-    if ax is None:
-        legend_room = 0.45 if truth is not None else 0.0
-        title_room = 0.35 if title else 0.0
-        need = extent + np.array([0.0, legend_room + title_room])
-        need[0] = max(need[0], legend_width)
-        scale = min(1.0, _MAX_SIZE[0] / need[0], _MAX_SIZE[1] / need[1])
-        fig = plt.figure(figsize=tuple(np.maximum(need * scale, 1.0)))
-        ax = fig.add_axes((0.0, 0.0, 1.0, 1.0 - title_room / need[1]))
-    else:
-        box = ax.get_position()
-        fw, fh = _size(ax)
-        wide, high = box.width * fw, box.height * fh
-        columns = 4 if 0.8 * legend_width <= wide else 2
-        room = (0.4 if columns == 4 else 0.55) if truth is not None else 0.0
-        scale = max(min(1.2, wide / extent[0], (high - room) / extent[1]), 0.05)
-        legend_room = room / scale
-    text_scale = min(max(scale, 0.8), 1.0)  # of the legend and the title
-    ax.set_xlim(lo[0] - margin, hi[0] + margin)
-    ax.set_ylim(lo[1] - margin - legend_room, hi[1] + margin)
+
+def _paint(ax: Axes, drawing: _Drawing, scale: float) -> None:
+    """Draw nodes and edges on `ax`, whose limits are set, text and lines shrunk by `scale`."""
+    from matplotlib.collections import PolyCollection
+    from matplotlib.patches import Circle, FancyBboxPatch, PathPatch
+    from matplotlib.path import Path
+    from matplotlib.patheffects import withStroke
+
+    family = font()
+    labels, xy, widths = drawing.labels, drawing.xy, drawing.widths
+    edges, curves = drawing.edges, drawing.curves
     ax.set_aspect("equal")
     ax.set_axis_off()
 
@@ -321,7 +533,7 @@ def plot_graph(
     )
 
     # Nodes on top.
-    for i in range(n):
+    for i in range(len(labels)):
         w, h = widths[i], NODE_HEIGHT
         ax.add_patch(
             FancyBboxPatch(
@@ -347,45 +559,43 @@ def plot_graph(
             **family,
         )
 
-    if truth is not None:
-        names_of = {
-            "correct": "Correct",
-            "misoriented": "Wrong marks" if isinstance(drawn, PAG) else "Wrong direction",
-            "extra": "Extra",
-            "missing": "Missing",
-        }
-        handles = [
-            Line2D(
-                [],
-                [],
-                color=STATUS[k]["color"],
-                linestyle=STATUS[k]["style"],
-                linewidth=STATUS[k]["width"],
-                label=f"{names_of[k]} ({counts[k]})",
-            )
-            for k in names_of
-        ]
-        ax.legend(
-            handles=handles,
-            loc="lower center",
-            borderaxespad=0.6,
-            bbox_to_anchor=(0.5, 0.0),
-            ncol=columns,
-            frameon=False,
-            prop={"size": FONT_SIZE * text_scale, **family},
-            labelcolor=INK,
-            handlelength=2.2,
-            columnspacing=1.6,
+
+def _title_width(title: str | None) -> float:
+    """Return how wide a title is, in inches, with some air; bold is a tenth wider."""
+    return 1.1 * _TITLE_SIZE * float(label_widths([title])[0]) if title else 0.0
+
+
+def _errors(drawing: _Drawing) -> str:
+    """Return how many edges of each kind there are, in words."""
+    kinds = (k for k, n in drawing.counts.items() if n or k == "correct")
+    return ", ".join(f"{drawing.counts[k]} {drawing.names_of[k].lower()}" for k in kinds)
+
+
+def _handles(shown: dict[str, str]) -> list[Any]:
+    """Return a line for the legend for each text, in the style of its kind of edge."""
+    from matplotlib.lines import Line2D
+
+    return [
+        Line2D(
+            [],
+            [],
+            color=STATUS[kind]["color"],
+            linestyle=STATUS[kind]["style"],
+            linewidth=STATUS[kind]["width"],
+            label=label,
         )
-    if title:
-        ax.set_title(
-            title,
-            fontsize=FONT_SIZE * 1.3 * text_scale,
-            fontweight="bold",
-            color=INK,
-            **family,
-        )
-    return ax
+        for label, kind in shown.items()
+    ]
+
+
+def _legend_style(scale: float) -> dict[str, Any]:
+    return {
+        "frameon": False,
+        "prop": {"size": FONT_SIZE * scale, **font()},
+        "labelcolor": INK,
+        "handlelength": 2.2,
+        "columnspacing": 1.6,
+    }
 
 
 def _size(ax: Axes) -> tuple[float, float]:
