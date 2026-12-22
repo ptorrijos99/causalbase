@@ -62,15 +62,27 @@ EPS = 1e-9
 RESIDUAL, LOG_DET, SCORE, LIMIT = 0, 1, 2, 3
 
 
-class Model(NamedTuple):
-    """A Gaussian score: ``a[k] + b[k] log(max(s, floor[y])) + c log |M_PP|``."""
+class Models(NamedTuple):
+    """A Gaussian score, as in :class:`~causalbase.scores._families.Scorer`."""
 
     M: np.ndarray
     a: np.ndarray
     b: np.ndarray
     c: float
     floor: np.ndarray
+    which: np.ndarray
     codes: np.ndarray  # (n, n), uint8: Constraints.codes, or empty without knowledge
+
+
+class Model(NamedTuple):
+    """What scores one node: ``a[k] + b[k] log(max(s, floor[y])) + c log |M_PP|``."""
+
+    M: np.ndarray
+    a: np.ndarray
+    b: np.ndarray
+    c: float
+    floor: np.ndarray
+    codes: np.ndarray
 
 
 class Families(NamedTuple):
@@ -132,6 +144,13 @@ def make_workspace(n_vars: int, room: int) -> Workspace:
         np.zeros(4),
         np.zeros((room, room)),
     )
+
+
+@helper
+def _at(models: Models, y: int) -> Model:
+    """Return what scores the node `y`."""
+    i = models.which[y]
+    return Model(models.M[i], models.a[i], models.b[i], models.c, models.floor, models.codes)
 
 
 @helper
@@ -402,7 +421,7 @@ def _find(parents: np.ndarray, size: int, x: int) -> int:
 
 @njit(cache=True, nogil=True)
 def fit_all(
-    model: Model, fam: Families, ws: Workspace, _other: Workspace, perm: np.ndarray
+    models: Models, fam: Families, ws: Workspace, _other: Workspace, perm: np.ndarray
 ) -> float:
     """Fit every node, from no parents, among those before it in `perm`.
 
@@ -410,6 +429,7 @@ def fit_all(
     """
     allowed = np.zeros(perm.shape[0], dtype=np.bool_)
     for v in perm:
+        model = _at(models, v)
         _clear(ws, model, v)
         if not _grow(ws, model, v, allowed):
             return FULL
@@ -421,7 +441,7 @@ def fit_all(
 
 @njit(cache=True, nogil=True)
 def reinsert(
-    model: Model, fam: Families, moving: Workspace, other: Workspace, perm: np.ndarray, v: int
+    models: Models, fam: Families, moving: Workspace, other: Workspace, perm: np.ndarray, v: int
 ) -> float:
     """Move `v` to the position of `perm` that scores best.
 
@@ -431,6 +451,8 @@ def reinsert(
     `v` stays, or ``FULL``, with nothing moved.
     """
     n, room = perm.shape[0], fam.parents.shape[1]
+    model = its = _at(models, v)
+    several = models.M.shape[0] > 1
     codes = model.codes
     ruled = codes.shape[0] > 0
     at_best, passed = n, n + 1
@@ -460,18 +482,20 @@ def reinsert(
                 return FULL
             _shrink(moving, model, v)
             diff += moving.value[SCORE] - before
-        if _gains_from(model, fam, z, v, t):
+        if several:
+            its = _at(models, z)
+        if _gains_from(its, fam, z, v, t):
             if fam.size[z] == room:
                 return FULL
-            _load(other, model, fam, z, np.int64(-1))
-            _push(other, model, v)
-            _settle(model, other.value, z, other.size[0])
+            _load(other, its, fam, z, np.int64(-1))
+            _push(other, its, v)
+            _settle(its, other.value, z, other.size[0])
             allowed[v] = True
-            fits = _grow(other, model, z, allowed)
+            fits = _grow(other, its, z, allowed)
             allowed[v] = False
             if not fits:
                 return FULL
-            _shrink(other, model, z)
+            _shrink(other, its, z)
             _store(other, fam, passed + pos)
             touched[pos] = True
             diff += other.value[SCORE] - fam.value[z, SCORE]
@@ -507,10 +531,12 @@ def reinsert(
             _shrink(moving, model, v)
             diff += moving.value[SCORE] - before
         if _find(fam.parents[z], fam.size[z], v) >= 0:
-            _load(other, model, fam, z, v)
-            if not _grow(other, model, z, allowed):
+            if several:
+                its = _at(models, z)
+            _load(other, its, fam, z, v)
+            if not _grow(other, its, z, allowed):
                 return FULL
-            _shrink(other, model, z)
+            _shrink(other, its, z)
             _store(other, fam, passed + pos)
             touched[pos] = True
             diff += other.value[SCORE] - fam.value[z, SCORE]

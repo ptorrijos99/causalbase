@@ -416,7 +416,7 @@ def common_sinks(adjs: np.ndarray) -> tuple[np.ndarray, int]:
     while True:
         ok = alive.copy()
         for i in range(r):
-            c = cpdag_of_dag(adjs[i])
+            c = cpdag_of_dag(adjs[i], np.zeros((0, 0), dtype=np.uint8))
             for x in range(n):
                 if not ok[x]:
                     continue

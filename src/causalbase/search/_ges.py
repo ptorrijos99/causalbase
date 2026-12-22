@@ -1,4 +1,4 @@
-"""Greedy Equivalence Search (Chickering, 2002)."""
+"""Greedy Equivalence Search (Chickering, 2002), and with interventions (Hauser, 2012)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,17 @@ from numbers import Integral
 from typing import TYPE_CHECKING
 
 from causalbase.graph import DAG, PDAG
-from causalbase.graph.cpdag import dag_to_cpdag
+from causalbase.graph.cpdag import class_of
 from causalbase.knowledge import constraints_on
-from causalbase.search._engine import DELETE, INSERT, Engine, marginal_pairs, rules_of
+from causalbase.search._engine import (
+    DELETE,
+    INSERT,
+    REVERSE,
+    Engine,
+    cut_of,
+    marginal_pairs,
+    rules_of,
+)
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
@@ -39,8 +47,9 @@ def _check_score(score: Score) -> tuple[Score, int]:
     return searched, int(searched.n_vars)
 
 
-def _start(n_vars: int, initial_graph: DAG | PDAG | None, knowledge: Constraints | None) -> PDAG:
-    """Return the CPDAG a search starts from, with `knowledge` imposed."""
+def _start(score: Score, initial_graph: DAG | PDAG | None, knowledge: Constraints | None) -> PDAG:
+    """Return the class a search over `score` starts from, with `knowledge` imposed."""
+    n_vars = int(score.n_vars)
     if initial_graph is not None and initial_graph.num_nodes != n_vars:
         raise ValueError(f"initial_graph has {initial_graph.num_nodes} nodes, expected {n_vars}")
     if initial_graph is None:
@@ -49,7 +58,7 @@ def _start(n_vars: int, initial_graph: DAG | PDAG | None, knowledge: Constraints
         start = initial_graph
     else:
         start = initial_graph.to_dag()
-    return dag_to_cpdag(start if knowledge is None else knowledge.impose(start))
+    return class_of(start if knowledge is None else knowledge.impose(start), cut_of(score))
 
 
 def member(cpdag: PDAG, knowledge: Constraints | None) -> DAG:
@@ -77,6 +86,7 @@ def ges(
     max_parents: int | None = None,
     forward: bool = True,
     backward: bool = True,
+    turning: bool = False,
     one_edge_faithfulness: bool = False,
 ) -> SearchResult:
     """Run GES with `score` and return the learned equivalence class.
@@ -107,6 +117,10 @@ def ges(
         No Insert gives its child more parents than this. ``None`` is no limit.
     forward, backward : bool, default=True
         Which phases to run.
+    turning : bool, default=False
+        Run a third phase, which turns edges around while the score improves,
+        and start over from the first until none of the three changes the
+        graph, as GIES does (Hauser and Bühlmann, 2012).
     one_edge_faithfulness : bool, default=False
         Insert an edge only between variables that the score finds dependent
         on their own, as fGES does (Ramsey et al., 2017). Much faster on many
@@ -117,10 +131,16 @@ def ges(
     SearchResult
         ``cpdag`` is the learned equivalence class and ``dag`` one DAG of it,
         ``score`` the score of `dag` under `score` (Tetrad's value with its
-        prior). ``n_iter`` counts the Inserts and Deletes applied, the
-        ``trace`` has an entry at the start and after each phase that changed
-        the graph, and ``info`` holds ``"forward_steps"`` and
-        ``"backward_steps"``.
+        prior). ``n_iter`` counts the operators applied, the ``trace`` has an
+        entry at the start and after each phase that changed the graph, and
+        ``info`` holds ``"forward_steps"``, ``"backward_steps"`` and
+        ``"turning_steps"``.
+
+    Notes
+    -----
+    With a score of data from interventions (`interventions` of
+    :func:`~causalbase.scores.make_score`) it is GIES: the classes it moves
+    between are those that the interventions do not tell apart.
 
     Raises
     ------
@@ -142,9 +162,8 @@ def ges(
     _check_limit("max_parents", max_parents)
     known = constraints_on(knowledge, original)
     t0 = time.perf_counter()
-    cpdag = _start(n_vars, initial_graph, known)
-    trace = [(0.0, 0, value(original, cpdag, known))]
-    forward_steps = backward_steps = 0
+    start = _start(score, initial_graph, known)
+    trace = [(0.0, 0, value(original, start, known))]
     screen = marginal_pairs(score, n_vars) if forward and one_edge_faithfulness else None
     engine = Engine(
         score,
@@ -153,21 +172,25 @@ def ges(
         max_parents=max_parents,
         knowledge=known,
     )
-    climb = engine.start(cpdag)
-    if forward:
-        forward_steps = engine.climb(climb, (INSERT,))
-        if forward_steps:
-            cpdag = climb.pdag()
-            now = value(original, cpdag, known)
-            trace.append((time.perf_counter() - t0, forward_steps, now))
-    if backward:
-        backward_steps = engine.climb(climb, (DELETE,))
-        if backward_steps:
-            cpdag = climb.pdag()
-            steps = forward_steps + backward_steps
-            now = value(original, cpdag, known)
-            trace.append((time.perf_counter() - t0, steps, now))
-    dag = member(cpdag, known)
-    info = {"forward_steps": forward_steps, "backward_steps": backward_steps}
-    steps = forward_steps + backward_steps
-    return SearchResult(dag, value(original, dag), steps, trace, info, known)
+    climb = engine.start(start)
+    phases = [("forward_steps", INSERT, forward), ("backward_steps", DELETE, backward)]
+    phases.append(("turning_steps", REVERSE, turning))
+    info = {name: 0 for name, _, _ in phases}
+    seen = set()
+    while True:
+        before = climb.steps
+        for name, kind, run in phases:
+            if not run:
+                continue
+            steps = engine.climb(climb, (kind,))
+            climb.wake()
+            info[name] += steps
+            if steps:
+                now = value(original, climb.pdag(), known)
+                trace.append((time.perf_counter() - t0, climb.steps, now))
+        # With a score that is not score-equivalent the phases could undo each other for ever.
+        if not turning or climb.steps == before or climb.key() in seen:
+            break
+        seen.add(climb.key())
+    dag = member(climb.pdag(), known)
+    return SearchResult(dag, value(original, dag), climb.steps, trace, info, known, cut_of(score))

@@ -98,6 +98,7 @@ class Rules(NamedTuple):
     max_parents: int
     directed: bool  # whether the graph must have an extension with the arcs of `may` only
     may: np.ndarray  # (n, n), uint8, or empty: at [u, v], whether u -> v may be, as a bit
+    cut: np.ndarray  # (n, n), uint8, or empty: the pairs that interventions cut
 
 
 class Found(NamedTuple):
@@ -349,7 +350,8 @@ def _single(
     """
     value = math.nan
     if M is not None:
-        value = _gaussian_single(M, sc.a, sc.b, sc.c, sc.floor, ws.T, ws.parents, y, mask)
+        i = sc.which[y]
+        value = _gaussian_single(M[i], sc.a[i], sc.b[i], sc.c, sc.floor, ws.T, ws.parents, y, mask)
     if rows is not None:
         value = known_family(sc.singles, rows, y, mask)
         if math.isnan(value):
@@ -452,21 +454,23 @@ def _knows(of: np.ndarray, whole: np.ndarray, y: int, mask: np.ndarray) -> bool:
 
 
 @helper
-def _learn(sc: Scorer, ws: Scratch, y: int, mask: np.ndarray) -> None:
+def _learn(sc: Scorer, matrices: np.ndarray, ws: Scratch, y: int, mask: np.ndarray) -> None:
     """Set ``ws.whole`` and ``ws.without`` to those of `y` with the parents `mask`."""
     copy_to(ws.of[y], mask)
+    i = sc.which[y]
     ws.whole[y] = _losses(
-        sc.M, sc.a, sc.b, sc.c, sc.floor, ws.T, ws.pivot, ws.cross, ws.parents, ws.inverse, y,
-        mask, ws.without[y],
+        matrices[i], sc.a[i], sc.b[i], sc.c, sc.floor, ws.T, ws.pivot, ws.cross, ws.parents,
+        ws.inverse, y, mask, ws.without[y],
     )  # fmt: skip
 
 
 @helper
 def _additions(
-    sc: Scorer, M: np.ndarray, ws: Scratch, y: int, mask: np.ndarray, xs: np.ndarray
+    sc: Scorer, matrices: np.ndarray, ws: Scratch, y: int, mask: np.ndarray, xs: np.ndarray
 ) -> np.ndarray:
     """Return the Gaussian scores of `y` given `mask` and each of `xs`, none of which it holds."""
-    a, b, c, floor = sc.a, sc.b, sc.c, sc.floor
+    part = sc.which[y]
+    M, a, b, c, floor = matrices[part], sc.a[part], sc.b[part], sc.c, sc.floor
     pivot, cross = ws.pivot, ws.cross
     k, residual, log_det = _sweep(M, ws.T, pivot, cross, ws.parents, y, mask)
     out = np.empty(xs.shape[0])
@@ -719,6 +723,9 @@ def _inserts(
                     owner[which] = x + 1
                     n_sets += 1
                 group[x] = which
+    if M is not None:
+        part = sc.which[y]
+        matrix, a, b = M[part], sc.a[part], sc.b[part]
     gains = np.empty(m)
     sharing = np.empty(m, dtype=np.int64)
     base = np.empty(n, dtype=np.int64)
@@ -751,7 +758,7 @@ def _inserts(
                 ws.mask[w] = parents[w] | ws.block[w]
             candidates = sharing[:count]
             if M is not None and not _gaussian_gains(
-                M, sc.a, sc.b, sc.c, sc.floor, ws.T, ws.pivot, ws.cross, ws.parents, y,
+                matrix, a, b, sc.c, sc.floor, ws.T, ws.pivot, ws.cross, ws.parents, y,
                 ws.mask, candidates, found.delta, gains,
             ):  # fmt: skip
                 continue
@@ -803,7 +810,7 @@ def _deletes(
     nobody = np.empty(0, dtype=np.int64)
     h = np.empty(words, dtype=np.uint64)
     if M is not None and not _knows(ws.of, ws.whole, y, parents):
-        _learn(sc, ws, y, parents)
+        _learn(sc, M, ws, y, parents)
     for e in range(g.deg[y]):
         x = np.int64(g.nbr[y, e])
         if not g.adj[x, y] or not rules.allowed[x, y] >> DELETE & 1:
@@ -881,7 +888,7 @@ def _reverses(
     added = np.empty(0)
     if M is not None:
         if not _knows(ws.of, ws.whole, y, parents):
-            _learn(sc, ws, y, parents)
+            _learn(sc, M, ws, y, parents)
         added = _additions(sc, M, ws, y, parents, children)
     for e in range(children.shape[0]):
         x = children[e]
@@ -900,7 +907,7 @@ def _reverses(
         keep = lose = 0.0
         if M is not None:
             if not _knows(ws.of, ws.whole, x, ws.mask):
-                _learn(sc, ws, x, ws.mask)
+                _learn(sc, M, ws, x, ws.mask)
             keep, lose = ws.whole[x], ws.without[x, y]
             if k + m == 0:  # a single Reverse, and most lose score
                 without, value = ws.whole[y], added[e]
@@ -978,7 +985,7 @@ def find(
 @njit(cache=True, nogil=True)
 def force(
     g: Graph, state: State, kinds: np.ndarray, kind: int, x: int, y: int, subset: np.ndarray,
-    exhaustive: bool, directed: bool,
+    exhaustive: bool, directed: bool, cut: np.ndarray,
 ) -> int:  # fmt: skip
     """Apply an operator, complete the graph and mark the operators the step may alter.
 
@@ -1017,7 +1024,7 @@ def force(
                     adj[v, x] = 0
             else:
                 adj[y, v] = 0
-    pairs, extends = complete_marks(adj, g.nbr, g.deg)
+    pairs, extends = complete_marks(adj, g.nbr, g.deg, cut)
     if not extends:
         return STUCK
     for i in range(pairs.shape[0]):
@@ -1143,7 +1150,7 @@ def climb(
             continue
         if budget == 0:
             return BUDGET
-        status = force(g, state, kinds, chosen, x, y, subset, exhaustive, rules.directed)
+        status = force(g, state, kinds, chosen, x, y, subset, exhaustive, rules.directed, rules.cut)
         if status != DONE:
             return status
         state.gain[0] += delta

@@ -133,6 +133,9 @@ class OrderSearch(ScoreEstimator):
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
     n_iter_ : int
         Kicks performed.
     trace_ : list of tuple
@@ -304,6 +307,9 @@ class FLOP(ScoreEstimator):
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
     n_iter_ : int
         Kicks performed.
     trace_ : list of tuple

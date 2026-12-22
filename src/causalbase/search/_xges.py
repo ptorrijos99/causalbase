@@ -15,6 +15,7 @@ from causalbase.search._engine import (
     REVERSE,
     Climb,
     Engine,
+    cut_of,
     marginal_pairs,
     rules_of,
 )
@@ -111,7 +112,7 @@ def xges(
         max_parents=max_parents,
         knowledge=known,
     )
-    climb = engine.start(_start(n_vars, initial_graph, known))
+    climb = engine.start(_start(score, initial_graph, known))
     trace = [(0.0, 0, value(original, climb.pdag(), known))]
     steps = engine.climb(climb, _XGES0)
     best = value(original, climb.pdag(), known)
@@ -149,7 +150,8 @@ def xges(
             if seen is not None:
                 seen.add(climb.key())
     dag = member(climb.pdag(), known)
-    return SearchResult(dag, value(original, dag), steps, trace, {"rounds": rounds}, known)
+    info = {"rounds": rounds}
+    return SearchResult(dag, value(original, dag), steps, trace, info, known, cut_of(score))
 
 
 def _again(climb: Climb, engine: Engine) -> Climb:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from functools import partial
 from textwrap import dedent
 
 import numpy as np
@@ -10,7 +11,7 @@ import pandas as pd
 import pytest
 
 from _problems import random_gaussian
-from causalbase import FLOP, GES, XGES, ExactSearch, HillClimbing, OrderSearch
+from causalbase import FLOP, GES, GIES, XGES, ExactSearch, HillClimbing, OrderSearch
 from causalbase._score_estimator import RESULT_ATTRIBUTES, SCORE_PARAMETERS
 from causalbase.datasets import load_asia
 from causalbase.exact import exact_search
@@ -20,7 +21,7 @@ from causalbase.order import flop, order_search
 from causalbase.scores import BDeuScore, BGeScore
 from causalbase.search import ges, hill_climbing, xges
 
-ESTIMATORS = (GES, XGES, OrderSearch, HillClimbing, FLOP, ExactSearch)
+ESTIMATORS = (GES, GIES, XGES, OrderSearch, HillClimbing, FLOP, ExactSearch)
 
 
 @pytest.fixture(scope="module")
@@ -149,7 +150,7 @@ def test_the_estimators_run_the_functions(asia, prior):
 def test_ges_and_xges_take_the_same_score_parameters(asia):
     for prior in ("bernoulli", "tetrad"):
         score = BDeuScore(asia, ess=2.0, expected_parents=1.5, prior=prior)
-        for cls, search in ((GES, ges), (XGES, xges)):
+        for cls, search in ((GES, ges), (GIES, partial(ges, turning=True)), (XGES, xges)):
             model = cls(ess=2.0, expected_parents=1.5, prior=prior).fit(asia)
             assert model.cpdag_ == search(score).cpdag
             assert model.score_ == score.score_dag(model.dag_)
@@ -197,7 +198,13 @@ def test_every_estimator_takes_and_documents_the_same_score_parameters(cls):
     assert names[: len(SCORE_ARGUMENTS)] == SCORE_ARGUMENTS and names[-1] == "knowledge"
     doc = inspect.getdoc(cls)
     assert dedent(SCORE_PARAMETERS) in doc and dedent(RESULT_ATTRIBUTES) in doc
-    assert set(inspect.signature(cls.fit).parameters) == {"self", "X", "y", "initial_graph"}
+    assert list(inspect.signature(cls.fit).parameters) == [
+        "self",
+        "X",
+        "y",
+        "initial_graph",
+        "interventions",
+    ]
 
 
 @pytest.mark.parametrize("cls", ESTIMATORS)

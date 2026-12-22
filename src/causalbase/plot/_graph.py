@@ -66,10 +66,12 @@ class _Drawing:
         return reach.min(axis=0) - _MARGIN, reach.max(axis=0) + _MARGIN
 
 
-def _resolve(graph: Any) -> tuple[DAG | PDAG | PAG, Sequence[str] | None, Knowledge | None]:
-    """Return the graph to draw, the names and the knowledge, from a graph or an estimator."""
+def _resolve(
+    graph: Any,
+) -> tuple[DAG | PDAG | PAG, Sequence[str] | None, Knowledge | None, Any]:
+    """Return the graph to draw, the names, the knowledge and the targets of the interventions."""
     if isinstance(graph, (DAG, PDAG, PAG)):
-        return graph, None, None
+        return graph, None, None, None
     from causalbase._base import Estimator
     from causalbase.exceptions import NotFittedError
 
@@ -81,17 +83,21 @@ def _resolve(graph: Any) -> tuple[DAG | PDAG | PAG, Sequence[str] | None, Knowle
         names = getattr(graph, "feature_names_in_", None)
         merged = getattr(graph, "_knowledge", None)
         known = getattr(graph, "knowledge", None) if merged is None else merged()
-        return found, None if names is None else [str(x) for x in names], known
+        targets = getattr(graph, "targets_", None)
+        return found, None if names is None else [str(x) for x in names], known, targets
     raise TypeError(
         f"plot_graph draws a DAG, a PDAG, a PAG or a fitted estimator, not {type(graph)!r}"
     )
 
 
-def _class_of(truth: DAG, known: Knowledge | None, names: Sequence[str] | None) -> PDAG:
+def _class_of(
+    truth: DAG, known: Knowledge | None, names: Sequence[str] | None, targets: Any
+) -> PDAG:
     """Return the class of `truth`, only its DAGs that agree with `known` if `truth` does."""
+    cpdag = dag_to_cpdag(truth, targets)
     if known and Constraints(known, truth.num_nodes, names).satisfied_by(truth):
-        return known.class_of(truth, names)
-    return dag_to_cpdag(truth)
+        return known.class_of(cpdag, names)
+    return cpdag
 
 
 def _boundary(
@@ -308,7 +314,7 @@ def plot_graphs(
     if not graphs:
         raise ValueError("there are no graphs to draw")
     found = [_resolve(graph) for graph in graphs]
-    if len({graph.num_nodes for graph, _, _ in found}) > 1:
+    if len({graph.num_nodes for graph, *_ in found}) > 1:
         raise ValueError("the graphs must be over the same nodes")
     if labels is None:
         own = isinstance(graphs[0], (DAG, PDAG, PAG))
@@ -318,7 +324,7 @@ def plot_graphs(
     if columns is not None and columns < 1:
         raise ValueError(f"columns must be positive, got {columns}")
 
-    arranged, found_names, _ = found[0]
+    arranged, found_names, *_ = found[0]
     shown = check_names(names if names is not None else found_names, arranged.num_nodes)
     if truth is not None and truth.num_nodes == arranged.num_nodes:
         arranged = truth
@@ -400,7 +406,7 @@ def _prepare(
     pos: npt.ArrayLike | None,
 ) -> _Drawing:
     """Return the nodes and edges to draw, each in its place."""
-    drawn, found_names, known = _resolve(graph)
+    drawn, found_names, known, targets = _resolve(graph)
     n = drawn.num_nodes
     if n == 0:
         raise ValueError("the graph has no nodes to draw")
@@ -410,7 +416,7 @@ def _prepare(
         if truth.num_nodes != n:
             raise ValueError(f"truth has {truth.num_nodes} nodes, the graph {n}")
         if isinstance(drawn, PDAG) and isinstance(truth, DAG):
-            truth = _class_of(truth, known, found_names)
+            truth = _class_of(truth, known, found_names, targets)
         elif isinstance(drawn, PAG) and isinstance(truth, DAG):
             truth = dag_to_pag(truth)
 

@@ -52,6 +52,7 @@ def make_score(
     alpha_w: float | None = None,
     n_jobs: int = 1,
     degree: int = 3,
+    interventions: Any = None,
 ) -> FamilyScore:
     """Return the score called `name` over `data`.
 
@@ -84,6 +85,13 @@ def make_score(
     degree : int, default=3
         Highest power of the amounts, for ``"mixed_bic"``; see
         :class:`MixedBICScore`.
+    interventions : array-like, pandas.DataFrame or sequence, optional
+        Which variables each row intervened on: one entry per row, with a
+        variable by name or by column, several of them, or None; or a matrix
+        of booleans of the shape of the data. The families of a variable are
+        then scored without the rows that set it (Cooper and Yoo, 1999), and
+        a search returns the class of graphs that the interventions leave
+        (Hauser and Bühlmann, 2012).
 
     Returns
     -------
@@ -93,7 +101,8 @@ def make_score(
     ------
     ValueError
         If `name` is not one of the six, `prior` is unknown or not one of
-        the score's, or a parameter is out of the score's range.
+        the score's, a parameter is out of the score's range, or
+        `interventions` does not fit the data or comes with Tetrad's prior.
     TypeError
         If `data` is not the kind of dataset the score takes.
 
@@ -109,6 +118,8 @@ def make_score(
     """
     from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
     from causalbase.data._incomplete import Incomplete
+    from causalbase.data._interventions import read_interventions
+    from causalbase.scores._interventional import InterventionalScore
 
     if name not in SCORE_NAMES:
         raise ValueError(f"score must be one of {SCORE_NAMES}, got {name!r}")
@@ -128,6 +139,25 @@ def make_score(
     kind = data.filled if isinstance(data, Incomplete) else data
     if not isinstance(kind, wanted) or (kind is not given and wanted is DiscreteDataset):
         raise TypeError(f"the {name!r} score takes a {wanted.__name__}, got {type(data).__name__}")
+    set_by = read_interventions(interventions, given.n_rows, kind.names)
+    if set_by is not None:
+        if prior == "tetrad":
+            raise ValueError("prior='tetrad' depends on the rows, and does not take interventions")
+        options: dict[str, Any] = {
+            "ess": ess,
+            "expected_parents": expected_parents,
+            "penalty_discount": penalty_discount,
+            "alpha_w": alpha_w,
+            "n_jobs": n_jobs,
+            "degree": degree,
+        }
+        return InterventionalScore(
+            given,
+            set_by,
+            lambda some: make_score(name, some, **options),
+            expected_parents,
+            n_jobs,
+        )
     if isinstance(kind, MixedDataset):
         return MixedBICScore(
             given,

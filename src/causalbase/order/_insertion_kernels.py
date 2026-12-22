@@ -100,7 +100,7 @@ class Sweep(NamedTuple):
 
 def make_scratch(n: int, words: int, M: np.ndarray | None) -> Scratch:
     """Return the work arrays for `n` variables; `M` is None unless the score is Gaussian."""
-    side = 0 if M is None else M.shape[0]
+    side = 0 if M is None else n
     return Scratch(
         np.full(2, -1, dtype=np.int64),
         np.zeros(n, dtype=np.int64),
@@ -111,7 +111,7 @@ def make_scratch(n: int, words: int, M: np.ndarray | None) -> Scratch:
         np.zeros(side),
         np.zeros(2),
         np.zeros(side),
-        np.zeros(0) if M is None else PIVOT * np.diagonal(M),
+        np.zeros(side),
         np.zeros(side),
         np.zeros(side),
         np.zeros(n),
@@ -140,6 +140,7 @@ def _hold(M: np.ndarray, y: int, ws: Scratch) -> None:
     for x in range(M.shape[0]):
         ws.pivot[x] = M[x, x]
         ws.cross[x] = M[y, x]
+        ws.least[x] = PIVOT * M[x, x]
     ws.left[0], ws.left[1] = M[y, y], 0.0
     ws.held[1] = 0
 
@@ -197,13 +198,15 @@ def _values_gaussian(sc: Scorer, y: int, ws: Scratch) -> float:
 
     Minus infinity stands for a score that is no better.
     """
+    part = sc.which[y]
+    by_size, slope = sc.a[part], sc.b[part]
     c, floor, least = sc.c, sc.floor[y], ws.least
     pivot, value, fall, order, inverse, w = ws.pivot, ws.value, ws.fall, ws.order, ws.inverse, ws.w
     n, k = value.shape[0], ws.held[1]
     residual, log_det = ws.left[0], ws.left[1]
-    here = _gaussian(sc.a[k], sc.b[k], c, floor, residual, log_det)
+    here = _gaussian(by_size[k], slope[k], c, floor, residual, log_det)
     _falls(ws.cross, pivot, fall)
-    a, b = sc.a[min(k + 1, n - 1)], sc.b[min(k + 1, n - 1)]
+    a, b = by_size[min(k + 1, n - 1)], slope[min(k + 1, n - 1)]
     # Without the determinant, one more parent helps from some fall of the residual on.
     enough = -math.inf
     if c == 0.0 and b < 0.0:
@@ -224,7 +227,7 @@ def _values_gaussian(sc: Scorer, y: int, ws: Scratch) -> float:
     if whole and k > 1:
         # With G = M_PP^-1 and beta = G M_Py, losing parent i raises the residual by
         # beta_i^2 / G_ii and log |M_PP| by log G_ii.
-        a, b = sc.a[k - 1], sc.b[k - 1]
+        a, b = by_size[k - 1], slope[k - 1]
         G, beta = ws.G, ws.beta
         for i in range(k):
             G[i] = beta[i] = 0.0
@@ -319,12 +322,13 @@ def _state(
     k = members(mask, ws.parents)
     here = math.nan
     if M is not None:
+        matrix = M[sc.which[y]]
         if x >= 0 and ws.held[0] == before:
-            _push(M, x, ws)
+            _push(matrix, x, ws)
         else:
-            _hold(M, y, ws)
+            _hold(matrix, y, ws)
             for i in range(k):
-                _push(M, ws.parents[i], ws)
+                _push(matrix, ws.parents[i], ws)
         ws.held[0] = s
         here = _values_gaussian(sc, y, ws)
     if rows is not None:

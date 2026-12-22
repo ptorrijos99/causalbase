@@ -18,6 +18,7 @@ from causalbase._parallel import n_threads
 from causalbase._validation import check_count, check_n_jobs, check_positive, resolve_seed
 from causalbase.data import ContinuousDataset, DiscreteDataset, MixedDataset
 from causalbase.data._incomplete import Incomplete
+from causalbase.data._interventions import groups_of, read_interventions
 from causalbase.graph import PDAG
 
 if TYPE_CHECKING:
@@ -144,7 +145,10 @@ class Bootstrap(Estimator):
         check_n_jobs(self.n_jobs)
 
     def fit(
-        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+        self,
+        X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
+        y: None = None,
+        interventions: Any = None,
     ) -> Self:
         """Learn a graph from each resample of `X`, and count its edges.
 
@@ -154,6 +158,10 @@ class Bootstrap(Estimator):
             What `estimator` takes, of shape (n_rows, n_vars).
         y : None
             Ignored.
+        interventions : array-like, pandas.DataFrame or sequence, optional
+            Which variables each row intervened on, for an `estimator` whose
+            ``fit`` takes it, such as :class:`~causalbase.GIES`. Each resample
+            has the rows of every experiment in the proportion of `X`.
 
         Returns
         -------
@@ -183,14 +191,34 @@ class Bootstrap(Estimator):
             raise ValueError("X has no rows")
         size = max(1, round(self.sample_size * n_rows))
         rng = np.random.default_rng(resolve_seed(self.random_state))
+        names = getattr(kept, "names", None)
+        if names is None:
+            names = kept.columns if is_frame(kept) else [f"x{i}" for i in range(kept.shape[1])]
+        set_by = read_interventions(interventions, n_rows, [str(x) for x in names])
+        experiments = [np.arange(n_rows)]
+        if set_by is not None:
+            _, which = groups_of(set_by)
+            experiments = [np.flatnonzero(which == i) for i in range(int(which.max()) + 1)]
         draws = [
-            np.sort(rng.choice(n_rows, size=size, replace=self.replace))
+            np.sort(
+                np.concatenate(
+                    [
+                        rng.choice(
+                            rows,
+                            size=max(1, round(size * len(rows) / n_rows)),
+                            replace=self.replace,
+                        )
+                        for rows in experiments
+                    ]
+                )
+            )
             for _ in range(self.n_resamples)
         ]
 
         def learn(rows: npt.NDArray[np.int64]) -> pd.DataFrame:
             model = copy.deepcopy(self.estimator)
-            model.fit(_take(data, rows))
+            some = {} if set_by is None else {"interventions": set_by[rows]}
+            model.fit(_take(data, rows), **some)
             found: pd.DataFrame = model.adjacency_
             return found
 

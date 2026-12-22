@@ -9,12 +9,15 @@ from numba import njit
 
 from causalbase.data._blocks import Blocks
 from causalbase.data._incomplete import Incomplete
+from causalbase.data.continuous import ContinuousDataset
 from causalbase.data.mixed import MixedDataset
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
     import numpy.typing as npt
 
-__all__ = ["Moments", "covariance_of", "moments"]
+__all__ = ["Moments", "Summary", "covariance_of", "moments", "without_rows"]
 
 _TOLERANCE = 1e-4
 """Largest change of a mean or covariance, of standardised columns, at which EM stops."""
@@ -58,6 +61,51 @@ def covariance_of(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     return cov
 
 
+class Summary(ContinuousDataset):
+    """Some rows of a dataset, of which only the moments are kept."""
+
+    def __init__(self, names: tuple[str, ...], found: Moments) -> None:
+        self.names = names
+        self.found = found
+
+    @property
+    def n_rows(self) -> int:
+        """int: The rows."""
+        return self.found.n_rows
+
+    @property
+    def n_vars(self) -> int:
+        """int: The variables."""
+        return len(self.names)
+
+
+def without_rows(
+    data: ContinuousDataset, left_out: Iterable[npt.NDArray[np.bool_]]
+) -> Iterator[Summary]:
+    """Yield the moments of `data` without each set of rows.
+
+    They are those of all the rows less those left out, or come from the rows
+    kept if these are fewer, or vary so little next to the rest that the
+    difference would lose their digits.
+    """
+    centre = data.values.mean(axis=0)
+    values = data.values - centre
+    total = values.T @ values
+    spread = np.diagonal(total)
+    for out in left_out:
+        n = data.n_rows - int(out.sum())
+        if 2 * n > data.n_rows:
+            gone = values[out]
+            squares, mean = total - gone.T @ gone, -gone.sum(axis=0) / n
+            covariance = squares / n - np.outer(mean, mean)
+            if (np.diagonal(covariance) * n >= 1e-2 * spread).all():
+                yield Summary(data.names, Moments(n, centre + mean, covariance, None))
+                continue
+        kept = values[~out]
+        mean = kept.mean(axis=0)
+        yield Summary(data.names, Moments(n, centre + mean, covariance_of(kept), None))
+
+
 def moments(data: Any, degree: int = 1) -> Moments:
     """Return the moments of a dataset.
 
@@ -66,6 +114,8 @@ def moments(data: Any, degree: int = 1) -> Moments:
     missing values they come from the EM algorithm for a Gaussian (Little and
     Rubin, 2019), which takes the values to be missing at random.
     """
+    if isinstance(data, Summary):
+        return data.found
     if isinstance(data, Incomplete):
         found: Moments | None = data.known_moments.get(degree)
         if found is None:

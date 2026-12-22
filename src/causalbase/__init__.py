@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from causalbase.lingam import RCD
     from causalbase.order import FLOP, OrderSearch
     from causalbase.resampling import Bootstrap
-    from causalbase.search import GES, XGES, HillClimbing
+    from causalbase.search import GES, GIES, XGES, HillClimbing
 
 __version__ = "0.3.0"
 
@@ -61,6 +61,7 @@ __all__ = [
     "FCI",
     "FLOP",
     "GES",
+    "GIES",
     "PAG",
     "PC",
     "PDAG",
@@ -83,6 +84,7 @@ _HOMES = {
     "PDAG": "causalbase.graph",
     "Knowledge": "causalbase.knowledge",
     "GES": "causalbase.search",
+    "GIES": "causalbase.search",
     "XGES": "causalbase.search",
     "HillClimbing": "causalbase.search",
     "OrderSearch": "causalbase.order",

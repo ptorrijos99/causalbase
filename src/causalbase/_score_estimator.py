@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from numbers import Integral
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -21,10 +21,11 @@ from causalbase.data import (
 )
 from causalbase.data._blocks import check_degree
 from causalbase.data._incomplete import Incomplete, check_missing, read
+from causalbase.data._interventions import groups_of, read_interventions
 from causalbase.graph import DAG, PDAG
 from causalbase.knowledge import check_knowledge, constraints_of
 from causalbase.scores import CONTINUOUS_SCORES, PRIORS, SCORE_NAMES, make_score
-from causalbase.scores.likelihood import log_likelihood
+from causalbase.scores.likelihood import likelihood_of, log_likelihood
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -97,6 +98,9 @@ RESULT_ATTRIBUTES = """\
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
 """
 """The numpydoc entries of the results every estimator keeps after ``fit``."""
 
@@ -183,7 +187,9 @@ class ScoreEstimator(Estimator):
         return found
 
     def _score(
-        self, data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
+        self,
+        data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete,
+        set_by: npt.NDArray[np.bool_] | None = None,
     ) -> FamilyScore:
         """Return the score of `criterion` over `data`."""
         return make_score(
@@ -196,6 +202,7 @@ class ScoreEstimator(Estimator):
             alpha_w=self.alpha_w,
             n_jobs=self.n_jobs,
             degree=self.degree,
+            interventions=set_by,
         )
 
     def fit(
@@ -203,6 +210,7 @@ class ScoreEstimator(Estimator):
         X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
         y: None = None,
         initial_graph: DAG | PDAG | None = None,
+        interventions: Any = None,
     ) -> Self:
         """Learn the structure of `X`.
 
@@ -224,6 +232,16 @@ class ScoreEstimator(Estimator):
             parent limit (the dynamic programming has no starting point). A
             PDAG stands for a DAG it extends to. By default each estimator's
             own start, which its docstring gives.
+        interventions : array-like, pandas.DataFrame or sequence, optional
+            Which variables each row intervened on, if some come from
+            experiments: one entry per row, with a variable by name or by
+            column, several of them, or None; or a matrix of booleans of the
+            shape of `X`. The causes of a variable are then learned from the
+            rows that did not set it (Cooper and Yoo, 1999), and `cpdag_`
+            holds the DAGs that the interventions cannot tell apart either
+            (Hauser and Bühlmann, 2012), with more directions than those of
+            observations. A variable that every row sets, such as the
+            treatment of a randomised trial, is left without causes.
 
         Returns
         -------
@@ -236,7 +254,9 @@ class ScoreEstimator(Estimator):
             `initial_graph` has another number of nodes,
             no graph agrees with `knowledge` or it names an unknown variable,
             or a hyperparameter is out of range (including ``prior="tetrad"``
-            with a criterion other than ``"bdeu"``).
+            with a criterion other than ``"bdeu"``), or `interventions` does
+            not fit the data, or comes with missing categories or with
+            ``prior="tetrad"``.
         """
         self._check()
         data = self._encode(X)
@@ -250,14 +270,17 @@ class ScoreEstimator(Estimator):
                 )
             start = initial_graph if isinstance(initial_graph, DAG) else initial_graph.to_dag()
         known = constraints_of(self._knowledge(), data.n_vars, data.names)
+        set_by = read_interventions(interventions, data.n_rows, data.names)
         if isinstance(data, Incomplete) and isinstance(data.filled, DiscreteDataset):
+            if set_by is not None:
+                raise ValueError("missing categories cannot be filled in rows from interventions")
             seed = getattr(self, "random_state", None) or 0
             result, data = structural_em(
                 data, lambda table: self._search(self._score(table), start, known), int(seed)
             )
             score = self._score(data)
         else:
-            score = self._score(data)
+            score = self._score(data, set_by)
             result = self._search(score, start, known)
         self.dag_ = result.dag
         self.cpdag_ = result.cpdag
@@ -266,11 +289,18 @@ class ScoreEstimator(Estimator):
         self.trace_ = result.trace
         self.n_features_in_ = data.n_vars
         self.feature_names_in_ = np.asarray(data.names, dtype=object)
+        self.targets_ = None
+        if set_by is not None:
+            self.targets_ = [tuple(np.flatnonzero(t).tolist()) for t in groups_of(set_by)[0]]
         self._data = data
+        self._set_by = set_by
         return self
 
     def score(
-        self, X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike, y: None = None
+        self,
+        X: DiscreteLike | ContinuousDataset | MixedDataset | npt.ArrayLike,
+        y: None = None,
+        interventions: Any = None,
     ) -> float:
         """Return the mean log likelihood per row of `X` under the learned network.
 
@@ -286,6 +316,9 @@ class ScoreEstimator(Estimator):
             level the training data lacks.
         y : None
             Ignored.
+        interventions : array-like, pandas.DataFrame or sequence, optional
+            Which variables each row of `X` intervened on, as in :meth:`fit`.
+            How likely the values that an intervention set are is left out.
 
         Returns
         -------
@@ -308,13 +341,27 @@ class ScoreEstimator(Estimator):
             test = as_mixed(X, kind.categories)
         else:
             test = as_continuous(X)  # type: ignore[arg-type]
-        total = log_likelihood(
-            self.dag_,
-            train,
-            test,
-            ess=self.ess,
-            degree=self.degree,
-        )
+        given = read_interventions(interventions, test.n_rows, test.names)
+        if self._set_by is None and given is None:
+            total = log_likelihood(self.dag_, train, test, ess=self.ess, degree=self.degree)
+            return total / max(test.n_rows, 1)
+        n = train.n_vars
+        before = np.zeros((train.n_rows, n), np.bool_) if self._set_by is None else self._set_by
+        after = np.zeros((test.n_rows, n), np.bool_) if given is None else given
+        # The variables that take the same rows, together.
+        sets, which = groups_of(np.vstack([before, after]).T)
+        total = 0.0
+        for i, out in enumerate(sets):
+            known, new = (np.flatnonzero(~rows) for rows in np.split(out, [train.n_rows]))
+            if known.size and new.size:
+                total += likelihood_of(
+                    np.flatnonzero(which == i).tolist(),
+                    self.dag_,
+                    train.subset(known),
+                    test.subset(new),
+                    ess=self.ess,
+                    degree=self.degree,
+                )
         return total / max(test.n_rows, 1)
 
     @property

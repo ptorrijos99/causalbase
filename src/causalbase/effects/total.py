@@ -355,7 +355,8 @@ def total_effect(
         an estimator's ``cpdag_`` or ``pag_``.
     X : pandas.DataFrame, array-like or dataset
         The data. Numbers are amounts and everything else is categories; pass
-        codes as :func:`~causalbase.data.as_discrete` does.
+        codes as :func:`~causalbase.data.as_discrete` does. Leave out the rows
+        of experiments that set `y` or a variable between `x` and `y`.
     x, y : int or str
         The cause and the effect, by name or by column.
     levels : pair, optional

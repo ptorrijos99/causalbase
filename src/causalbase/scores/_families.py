@@ -18,16 +18,19 @@ from numba import njit
 
 from causalbase._numba import copy_to, helper
 from causalbase.scores._family import FamilyScore
+from causalbase.scores._interventional import AlwaysSet, InterventionalScore
 from causalbase.scores.bge import BGeScore
 from causalbase.scores.gaussian import GaussianBICScore
 
 __all__ = [
     "FamilyTables",
+    "Gaussian",
     "Need",
     "Scorer",
     "Table",
     "add_family",
     "find_family",
+    "gaussian_of",
     "known_family",
     "make_table",
     "mask_of",
@@ -63,9 +66,11 @@ class Need(NamedTuple):
 class Scorer(NamedTuple):
     """Where local scores come from.
 
-    With a matrix `M` the score is Gaussian, and a family of ``k`` parents scores
-    ``a[k] + b[k] log(max(s, floor[y])) + c log |M_PP|``
-    (:mod:`causalbase.scores._gaussian_kernels`). Otherwise `singles` holds the
+    With matrices `M` the score is Gaussian, and a family of `y` with ``k``
+    parents scores ``a[k] + b[k] log(max(s, floor[y])) + c log |M_PP|``
+    (:mod:`causalbase.scores._gaussian_kernels`), with the matrix and the
+    coefficients at ``which[y]``: there are several when the rows that count
+    depend on the node, under interventions. Otherwise `singles` holds the
     score of a family, and `rows` those of its extensions by one more parent, by
     that parent, NaN where not yet known.
 
@@ -76,11 +81,12 @@ class Scorer(NamedTuple):
     every call, to tell two named tuples with one name and the same fields apart.
     """
 
-    M: np.ndarray | None
-    a: np.ndarray
-    b: np.ndarray
+    M: np.ndarray | None  # (parts, n, n)
+    a: np.ndarray  # (parts, n)
+    b: np.ndarray  # (parts, n)
     c: float
-    floor: np.ndarray
+    floor: np.ndarray  # (n,)
+    which: np.ndarray  # (n,), int64
     singles: Table | None
     rows: Table | None
 
@@ -335,15 +341,62 @@ def tables_of(score: Any) -> FamilyTables:
     return tables
 
 
+class Gaussian(NamedTuple):
+    """The formula of a Gaussian score, as :class:`Scorer` describes it."""
+
+    M: np.ndarray
+    a: np.ndarray
+    b: np.ndarray
+    c: float
+    floor: np.ndarray
+    which: np.ndarray
+
+
+def gaussian_of(score: Any) -> Gaussian | None:
+    """Return the formula of `score`, or None if it is not a Gaussian score."""
+    n = int(score.n_vars)
+    parts, which = [score], np.zeros(n, dtype=np.int64)
+    if type(score) is InterventionalScore:
+        found: Gaussian | None = score._formula
+        if found is not None:
+            return found
+        parts, which = score.parts, score.which
+    # A subclass may score its families otherwise, so only these two have a formula.
+    known = [type(part) in (GaussianBICScore, BGeScore) for part in parts]
+    if not any(known) or any(
+        not fits and type(part) is not AlwaysSet for part, fits in zip(parts, known, strict=True)
+    ):
+        return None
+    if len(parts) == 1:
+        matrix, a, b, c = parts[0]._exact_parts()
+        M, a, b = matrix[np.newaxis], a[np.newaxis], b[np.newaxis]
+    else:
+        M = np.empty((len(parts), n, n))
+        a, b = np.empty((len(parts), n)), np.zeros((len(parts), n))
+        for i, part in enumerate(parts):
+            if known[i]:
+                matrix, a[i], b[i], c = part._exact_parts()
+                M[i] = matrix
+                part._matrix = M[i]  # so that it is kept once
+            else:
+                M[i] = np.eye(n)
+                a[i] = np.arange(n) * (part._log_odds - part.cost)
+    floor = np.array(
+        [parts[i]._floor(v) if known[i] else 0.0 for v, i in enumerate(which)], dtype=np.float64
+    )
+    formula = Gaussian(
+        np.ascontiguousarray(M), np.ascontiguousarray(a), np.ascontiguousarray(b), float(c), floor,
+        which,
+    )  # fmt: skip
+    if score is not parts[0]:
+        score._formula = formula
+    return formula
+
+
 def scorer_of(score: Any, tables: FamilyTables) -> Scorer:
     """Return where the kernels read `score`: its formula if Gaussian, `tables` otherwise."""
-    # A subclass may score its families otherwise, so only these two have a formula.
-    if type(score) in (GaussianBICScore, BGeScore):
-        matrix, a, b, c = score._exact_parts()
-        floor = np.array([score._floor(v) for v in range(tables.n)], dtype=np.float64)
-        return Scorer(
-            matrix, np.ascontiguousarray(a), np.ascontiguousarray(b), float(c), floor,
-            None, None,
-        )  # fmt: skip
-    none = np.zeros(0)
-    return Scorer(None, none, none, 0.0, none, tables.singles, tables.rows)
+    formula = gaussian_of(score)
+    if formula is not None:
+        return Scorer(*formula, None, None)
+    none, which = np.zeros((0, 0)), np.zeros(0, dtype=np.int64)
+    return Scorer(None, none, none, 0.0, np.zeros(0), which, tables.singles, tables.rows)

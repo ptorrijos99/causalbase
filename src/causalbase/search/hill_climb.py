@@ -42,6 +42,7 @@ from causalbase._validation import check_count, check_time_limit, resolve_seed
 from causalbase.graph import DAG
 from causalbase.knowledge import constraints_on
 from causalbase.scores._compiled import engine_of
+from causalbase.search._engine import cut_of
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
@@ -449,4 +450,4 @@ def hill_climbing(
         "time_first": time_first,
         "score_first": score_first,
     }
-    return SearchResult(dag, best_score, moves, trace, info, constraints)
+    return SearchResult(dag, best_score, moves, trace, info, constraints, cut_of(score))

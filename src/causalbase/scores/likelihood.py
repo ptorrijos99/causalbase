@@ -14,9 +14,11 @@ from causalbase.data._moments import moments
 from causalbase.scores._kernels import family_score, make_work
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from causalbase.graph import DAG
 
-__all__ = ["log_likelihood"]
+__all__ = ["likelihood_of", "log_likelihood"]
 
 
 def log_likelihood(
@@ -73,43 +75,60 @@ def log_likelihood(
     >>> round(log_likelihood(DAG(8), bundle.data, test), 1)  # without any arc
     -2960.7
     """
+    return likelihood_of(range(dag.num_nodes), dag, train, test, ess=ess, degree=degree)
+
+
+def likelihood_of(
+    nodes: Iterable[int],
+    dag: DAG,
+    train: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete,
+    test: DiscreteDataset | ContinuousDataset | MixedDataset,
+    *,
+    ess: float,
+    degree: int,
+) -> float:
+    """Return the part of :func:`log_likelihood` that the families of `nodes` give."""
     if train.names != test.names:
         raise ValueError(f"test has variables {test.names}, expected {train.names}")
     if isinstance(train, DiscreteDataset) and isinstance(test, DiscreteDataset):
         if train.categories != test.categories:
             raise ValueError("train and test must encode every variable with the same levels")
-        return _discrete(dag, train, test, ess)
+        return _discrete(nodes, dag, train, test, ess)
     kind = train.filled if isinstance(train, Incomplete) else train
     if isinstance(kind, ContinuousDataset) and isinstance(test, ContinuousDataset):
-        return _gaussian(dag, train, test)  # type: ignore[arg-type]
+        return _gaussian(nodes, dag, train, test)  # type: ignore[arg-type]
     if isinstance(kind, MixedDataset) and isinstance(test, MixedDataset):
         if kind.categories != test.categories:
             raise ValueError("train and test must encode every variable with the same levels")
-        return _mixed(dag, train, test, degree)  # type: ignore[arg-type]
+        return _mixed(nodes, dag, train, test, degree)  # type: ignore[arg-type]
     raise ValueError("train and test must be of the same kind: discrete, continuous or mixed")
 
 
-def _discrete(dag: DAG, train: DiscreteDataset, test: DiscreteDataset, ess: float) -> float:
+def _discrete(
+    nodes: Iterable[int], dag: DAG, train: DiscreteDataset, test: DiscreteDataset, ess: float
+) -> float:
     cards = train.cardinalities.astype(np.int64)
     both = np.asfortranarray(np.vstack([train.values, test.values]))
     alone = np.asfortranarray(train.values)
     works = [make_work(len(rows), cards) for rows in (both, alone)]
     none = np.zeros((0, 1), np.uint64), np.zeros(0, np.int64)  # no bitsets: few families
     total = 0.0
-    for v in range(dag.num_nodes):
+    for v in nodes:
         parents = np.array(sorted(dag.parents(v)), dtype=np.int64)
         total += family_score(both, cards, v, parents, ess, *none, works[0])
         total -= family_score(alone, cards, v, parents, ess, *none, works[1])
     return float(total)
 
 
-def _gaussian(dag: DAG, train: ContinuousDataset | Incomplete, test: ContinuousDataset) -> float:
+def _gaussian(
+    nodes: Iterable[int], dag: DAG, train: ContinuousDataset | Incomplete, test: ContinuousDataset
+) -> float:
     if train.n_rows == 0:
         raise ValueError("the training data has no rows")
     _, mean, cov, _ = moments(train)
     centred = test.values - mean
     total = 0.0
-    for v in range(dag.num_nodes):
+    for v in nodes:
         parents = np.array(sorted(dag.parents(v)), dtype=np.int64)
         residual = centred[:, v]
         variance = float(cov[v, v])
@@ -123,7 +142,13 @@ def _gaussian(dag: DAG, train: ContinuousDataset | Incomplete, test: ContinuousD
     return total
 
 
-def _mixed(dag: DAG, train: MixedDataset | Incomplete, test: MixedDataset, degree: int) -> float:
+def _mixed(
+    nodes: Iterable[int],
+    dag: DAG,
+    train: MixedDataset | Incomplete,
+    test: MixedDataset,
+    degree: int,
+) -> float:
     check_degree(degree)
     if train.n_rows == 0:
         raise ValueError("the training data has no rows")
@@ -132,7 +157,7 @@ def _mixed(dag: DAG, train: MixedDataset | Incomplete, test: MixedDataset, degre
     start = blocks.start
     centred = blocks.columns(test) - mean
     total = 0.0
-    for v in range(dag.num_nodes):
+    for v in nodes:
         # An amount by its first column alone, itself: a likelihood then depends on
         # the degree only through the parents.
         size = int(start[v + 1] - start[v])

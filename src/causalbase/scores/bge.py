@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from causalbase.data._incomplete import Incomplete
-from causalbase.data._moments import moments
+from causalbase.data._moments import Summary, moments
 from causalbase.scores.gaussian import _GaussianScore
 
 if TYPE_CHECKING:
@@ -108,7 +108,7 @@ class BGeScore(_GaussianScore):
             raise ValueError(f"alpha_w must be finite and above n_vars + 1 = {n + 1}, got {dof}")
         rows = data.n_rows
         t = alpha_mu * (dof - n - 1) / (alpha_mu + 1)
-        if isinstance(data, Incomplete):
+        if isinstance(data, (Incomplete, Summary)):
             found = moments(data)
             rows = found.n_rows
             squares = rows * found.covariance

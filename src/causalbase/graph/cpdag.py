@@ -6,16 +6,18 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from causalbase.graph._kernels import cpdag_of_dag
+from causalbase.graph._kernels import cpdag_of_dag, cut_by
 from causalbase.graph.pdag import PDAG
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from causalbase.graph.dag import DAG
 
-__all__ = ["apply_meek_rules", "dag_to_cpdag"]
+__all__ = ["apply_meek_rules", "class_of", "dag_to_cpdag"]
 
 
-def dag_to_cpdag(dag: DAG) -> PDAG:
+def dag_to_cpdag(dag: DAG, targets: Iterable[int | Iterable[int]] | None = None) -> PDAG:
     """Return the CPDAG of `dag`: its compelled edges directed, the rest undirected.
 
     Uses Chickering's (1995) edge-labelling algorithm.
@@ -24,6 +26,12 @@ def dag_to_cpdag(dag: DAG) -> PDAG:
     ----------
     dag : DAG
         Any DAG of the class.
+    targets : iterable of int or of sets of int, optional
+        The nodes that each experiment intervened on. The class is then that of
+        the DAGs which data from those experiments cannot tell apart (Hauser
+        and Bühlmann, 2012): an edge with one end in a target has a direction,
+        and so does whatever follows from it. The graph is known as the
+        interventional essential graph.
 
     Returns
     -------
@@ -38,8 +46,22 @@ def dag_to_cpdag(dag: DAG) -> PDAG:
     >>> collider = dag_to_cpdag(DAG.from_edges(3, [(0, 1), (2, 1)]))
     >>> collider.directed_edges()
     [(0, 1), (2, 1)]
+
+    An experiment on the first variable of the chain settles both edges, and
+    one on the last only its own:
+
+    >>> chain = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> dag_to_cpdag(chain, targets=[0]).directed_edges()
+    [(0, 1), (1, 2)]
+    >>> dag_to_cpdag(chain, targets=[2]).directed_edges()
+    [(1, 2)]
     """
-    return PDAG.from_adjacency(cpdag_of_dag(dag.adjacency().view(np.uint8)))
+    return class_of(dag, cut_by(dag.num_nodes, targets))
+
+
+def class_of(dag: DAG, cut: np.ndarray) -> PDAG:
+    """Return the CPDAG of `dag` when interventions cut the pairs of `cut`."""
+    return PDAG.from_adjacency(cpdag_of_dag(dag.adjacency().view(np.uint8), cut))
 
 
 def _common_adjacents(pdag: PDAG, x: int, y: int) -> set[int]:

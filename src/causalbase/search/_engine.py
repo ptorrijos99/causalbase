@@ -9,11 +9,12 @@ or a table outgrows its own.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from causalbase.graph import PDAG
+from causalbase.graph._kernels import NO_CUT
 from causalbase.scores._families import mask_of, nodes_of, scorer_of, tables_of
 from causalbase.search import _kernels as kernels
 from causalbase.search._kernels import DELETE, INSERT, REVERSE
@@ -24,7 +25,17 @@ if TYPE_CHECKING:
     from causalbase.knowledge import Constraints
     from causalbase.scores import Score
 
-__all__ = ["DELETE", "INSERT", "REVERSE", "Climb", "Engine", "Pair", "marginal_pairs", "rules_of"]
+__all__ = [
+    "DELETE",
+    "INSERT",
+    "REVERSE",
+    "Climb",
+    "Engine",
+    "Pair",
+    "cut_of",
+    "marginal_pairs",
+    "rules_of",
+]
 
 Pair = tuple[int, int]
 
@@ -42,6 +53,12 @@ def _near_singular(matrix: npt.NDArray[np.float64]) -> bool:
     except np.linalg.LinAlgError:
         return True
     return False
+
+
+def cut_of(score: Any) -> npt.NDArray[np.uint8]:
+    """Return the pairs of variables that the interventions behind `score` cut."""
+    cut: npt.NDArray[np.uint8] = getattr(score, "_cut", NO_CUT)
+    return cut
 
 
 def marginal_pairs(score: Score, n: int) -> npt.NDArray[np.bool_]:
@@ -138,6 +155,11 @@ class Climb:
         """Return the graph."""
         return PDAG.from_adjacency(self.graph.adj)
 
+    def wake(self) -> None:
+        """Have every child scored again: a climb keeps up only the kinds of operator it uses."""
+        self.state.pending[:] = True
+        self.state.full[0] = True
+
     def widen(self) -> None:
         """Give every node room for twice as many neighbours."""
         adj, nbr, deg = self.graph
@@ -182,20 +204,21 @@ class Engine:
             n if max_parents is None else min(int(max_parents), n),
             directed,
             knowledge.codes if knowledge is not None and directed else none,
+            cut_of(score),
         )
         self.tables = tables_of(score)
         self.scorer = scorer_of(score, self.tables)
-        matrix = self.scorer.M
+        matrices = self.scorer.M
         # Only a score that is not score-equivalent can bring a search back to a graph it
         # has left; one that does not say is watched. The Gaussian scores stop being
         # equivalent when a variable is a combination of others: its residual is rounding.
         self.check_cycles = not getattr(score, "score_equivalent", False) or (
-            matrix is not None and _near_singular(matrix)
+            matrices is not None and any(_near_singular(matrix) for matrix in matrices)
         )
         self._found = kernels.Found(
             np.zeros(n), np.zeros((n, words), dtype=np.uint64), np.zeros(1, dtype=np.bool_)
         )
-        side = 0 if matrix is None else n
+        side = 0 if matrices is None else n
         self._scratch = kernels.Scratch(
             np.empty((side, side)),
             np.empty(side),
@@ -213,7 +236,7 @@ class Engine:
         )
 
     def start(self, pdag: PDAG) -> Climb:
-        """Return a climb from the CPDAG `pdag`, which is not modified."""
+        """Return a climb from `pdag`, a class of DAGs under the score's interventions, a copy."""
         nbr, deg = pdag._neighbour_lists()
         graph = kernels.Graph(pdag.adjacency().astype(np.uint8), nbr.copy(), deg.copy())
         return Climb(graph, self.n, self.words, pending=True)
@@ -326,7 +349,7 @@ class Engine:
         out.state.blocked[:] = climb.state.blocked
         mask = mask_of(subset, self.words)
         status = kernels.force(
-            out.graph, out.state, _ALL, kind, x, y, mask, False, self.rules.directed
+            out.graph, out.state, _ALL, kind, x, y, mask, False, self.rules.directed, self.rules.cut
         )
         if status == kernels.STUCK:
             raise ValueError("the graph has no consistent extension")

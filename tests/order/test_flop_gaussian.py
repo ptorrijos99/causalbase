@@ -10,6 +10,7 @@ from causalbase.data import ContinuousDataset
 from causalbase.order import _flop_kernels as kernels
 from causalbase.order import flop
 from causalbase.scores import BGeScore, GaussianBICScore
+from causalbase.scores._families import gaussian_of
 
 # `causalbase.order.flop` is the function, which hides the module of that name.
 flop_module = importlib.import_module("causalbase.order.flop")
@@ -65,7 +66,7 @@ def test_the_compiled_search_makes_the_moves_of_the_generic_one(name, seed):
     perm = random.Random(seed).sample(range(n), n)
 
     reference = GreedyEvaluator(score, n, 0, None)
-    compiled = flop_module._GaussianSearch(score)
+    compiled = flop_module._GaussianSearch(gaussian_of(score))
     order = np.array(perm)
     compiled._run(kernels.fit_all, order)
     masks, scores = [0] * n, [0.0] * n
@@ -94,7 +95,9 @@ def test_the_compiled_search_makes_the_moves_of_the_generic_one(name, seed):
 @pytest.mark.parametrize("name", SCORES)
 def test_the_local_search_ends_where_no_reinsertion_improves(name):
     score = SCORES[name](linear_sample(15, 2, 800, 9))
-    perm, masks, scores = flop_module._GaussianSearch(score).local_search(list(range(15)), None)
+    perm, masks, scores = flop_module._GaussianSearch(gaussian_of(score)).local_search(
+        list(range(15)), None
+    )
     reference = GreedyEvaluator(score, 15, 0, None)
     for v in list(perm):
         assert flop_module._reinsert(reference, perm, masks, scores, v) == 0.0

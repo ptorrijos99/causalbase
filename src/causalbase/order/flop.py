@@ -34,9 +34,10 @@ from causalbase.graph import DAG
 from causalbase.knowledge import constraints_on
 from causalbase.order import _flop_kernels as kernels
 from causalbase.order.polished import start_order
-from causalbase.scores import BGeScore, GaussianBICScore
 from causalbase.scores._compiled import engine_of
+from causalbase.scores._families import Gaussian, gaussian_of
 from causalbase.search import SearchResult, xges
+from causalbase.search._engine import cut_of
 from causalbase.search._ges import value as value_of
 
 if TYPE_CHECKING:
@@ -255,22 +256,16 @@ class _GaussianSearch:
 
     evicted = 0  # it caches no score
 
-    def __init__(
-        self, score: GaussianBICScore | BGeScore, knowledge: Constraints | None = None
-    ) -> None:
-        n = score.n_vars
-        matrix, a, b, c = score._exact_parts()
-        floor = np.array([score._floor(v) for v in range(n)])
+    def __init__(self, formula: Gaussian, knowledge: Constraints | None = None) -> None:
+        n = formula.which.size
         codes = np.zeros((0, 0), dtype=np.uint8) if knowledge is None else knowledge.codes
-        self.model = kernels.Model(
-            matrix, np.ascontiguousarray(a), np.ascontiguousarray(b), c, floor, codes
-        )
+        self.model = kernels.Models(*formula, codes)
         # A family per node, `v` at its best, and the node at each position.
         self.families = kernels.make_families(2 * n + 1, 8)
         self._make_workspaces()
 
     def _make_workspaces(self) -> None:
-        n, room = self.model.M.shape[0], self.families.parents.shape[1]
+        n, room = self.model.which.size, self.families.parents.shape[1]
         self.workspaces = [kernels.make_workspace(n, room) for _ in range(2)]
 
     def _run(self, kernel: Callable[..., float], *args: Any) -> float:
@@ -394,9 +389,9 @@ def flop(
     max_restarts = None if max_iter is None else max_iter + 1
     n = len(start)
     ev: _Evaluator | _GaussianSearch
-    # By exact type: a subclass may score its families in another way.
-    if type(score) in (GaussianBICScore, BGeScore):
-        ev = _GaussianSearch(score, known)  # type: ignore[arg-type]
+    formula = gaussian_of(score)
+    if formula is not None:
+        ev = _GaussianSearch(formula, known)
     else:
         ev = _Evaluator(engine_of(score), n, seed, cache_mb, known)
 
@@ -461,4 +456,4 @@ def flop(
         "restarts": restarts,
         "cache_evicted": ev.evicted,
     }
-    return SearchResult(dag, best, restarts - 1, trace, info, known)
+    return SearchResult(dag, best, restarts - 1, trace, info, known, cut_of(score))

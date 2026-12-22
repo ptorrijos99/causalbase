@@ -1,4 +1,4 @@
-"""The estimators over graphs and equivalence classes: GES, XGES and HillClimbing."""
+"""The estimators over graphs and equivalence classes: GES, GIES, XGES and HillClimbing."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from causalbase.scores import FamilyScore, Prior, ScoreName
     from causalbase.search._result import SearchResult
 
-__all__ = ["GES", "XGES", "HillClimbing"]
+__all__ = ["GES", "GIES", "XGES", "HillClimbing"]
 
 
 class GES(ScoreEstimator):
@@ -81,6 +81,10 @@ class GES(ScoreEstimator):
         Insert an edge only between variables that the score finds dependent
         on their own, as fGES does (Ramsey et al., 2017): faster on many
         variables, at the cost of edges whose paths cancel exactly.
+    turning : bool, default=False
+        Also turn edges around while that improves the score, and go through
+        the three phases again until none changes the graph, as :class:`GIES`
+        does.
     n_jobs : int, default=1
         Threads of the score's compiled kernels; -1 is every thread numba has.
         The result does not depend on it.
@@ -105,8 +109,11 @@ class GES(ScoreEstimator):
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
     n_iter_ : int
-        Inserts and Deletes applied.
+        Operators applied.
     trace_ : list of tuple
         ``(seconds, steps, score)`` at the start and after each phase that
         changed the graph.
@@ -135,6 +142,7 @@ class GES(ScoreEstimator):
         required: Sequence[PairLike] | None = None,
         forbidden: Sequence[PairLike] | None = None,
         one_edge_faithfulness: bool = False,
+        turning: bool = False,
         n_jobs: int = 1,
         knowledge: Knowledge | None = None,
     ) -> None:
@@ -151,6 +159,7 @@ class GES(ScoreEstimator):
         self.required = required
         self.forbidden = forbidden
         self.one_edge_faithfulness = one_edge_faithfulness
+        self.turning = turning
         self.n_jobs = n_jobs
         self.knowledge = knowledge
 
@@ -174,8 +183,160 @@ class GES(ScoreEstimator):
             max_t_size=self.max_t_size,
             knowledge=knowledge,
             max_parents=self.max_parents,
+            turning=self.turning,
             one_edge_faithfulness=self.one_edge_faithfulness,
         )
+
+
+class GIES(GES):
+    """Learn a causal structure from interventions with Greedy Interventional Equivalence Search.
+
+    The search of Hauser and Bühlmann (2012): that of :class:`GES` with a third
+    phase that turns edges around, the three repeated until none improves the
+    score. Which variables each row intervened on goes to :meth:`fit`. Every
+    estimator with a score takes it, and :class:`XGES` usually finds a better
+    network; this one is the quickest.
+
+    Parameters
+    ----------
+    criterion : {"bdeu", "bds", "bic", "gaussian_bic", "bge", "mixed_bic"}, default="bdeu"
+        The score: BDeu, BDs or BIC over categorical data, the BIC or BGe of a
+        linear Gaussian model over continuous data, or the BIC of data with
+        both (:class:`~causalbase.scores.MixedBICScore`). BDs (Scutari, 2016)
+        spreads BDeu's equivalent sample size over the parent configurations
+        seen in the data only; it is not score-equivalent (see
+        :class:`~causalbase.scores.BDeuScore`).
+    ess : float, default=1.0
+        Equivalent sample size: of the BDeu prior, or of BGe's prior on the
+        mean. Also the prior of the parameters behind :meth:`score` on
+        categorical data.
+    expected_parents : float or None, default=1.0
+        Expected in-degree under the structure prior, for every criterion; see
+        :class:`~causalbase.scores.FamilyScore`. ``None`` is a uniform prior.
+    prior : {"bernoulli", "tetrad"}, default="bernoulli"
+        The structure prior: the Bernoulli prior of
+        :class:`~causalbase.scores.FamilyScore`, or, for BDeu and BDs only, Tetrad
+        7.6.5's, with `expected_parents` as Tetrad's structure prior (see
+        :class:`~causalbase.scores.BDeuScore`).
+    penalty_discount : float, default=1.0
+        Multiplier of the penalty of the three BIC criteria; larger values give
+        sparser structures.
+    alpha_w : float or None, default=None
+        Degrees of freedom of BGe's Wishart prior, above ``n_vars + 1``;
+        ``None`` is ``n_vars + 2``. See :class:`~causalbase.scores.BGeScore`.
+    degree : int, default=3
+        Highest power of the amounts for ``"mixed_bic"``; 1 sees linear
+        relations only.
+    missing : {"error", "em"}, default="error"
+        What to do with missing values (NaN or None): refuse them, or learn
+        from the values that are there, taking the others to be missing at
+        random. ``"em"`` estimates the moments of the data by expectation
+        maximisation for the continuous and mixed criteria, and for the
+        discrete ones fills the gaps with draws from the network learned last,
+        and learns again until it stays the same.
+    max_parents : int or None, default=None
+        Most parents an Insert may give a node. ``None`` is no limit.
+    max_t_size : int or None, default=None
+        Largest conditioning subset tried by an Insert; ``None`` tries all.
+    required, forbidden : sequence of pairs, optional
+        Pairs of variables, by name or column index, that must be adjacent or
+        must not be: a short way to give the two fields of `knowledge` with
+        those names.
+    one_edge_faithfulness : bool, default=False
+        Insert an edge only between variables that the score finds dependent
+        on their own, as fGES does (Ramsey et al., 2017): faster on many
+        variables, at the cost of edges whose paths cancel exactly.
+    turning : bool, default=True
+        Whether to run the third phase; without it, this is :class:`GES`.
+    n_jobs : int, default=1
+        Threads of the score's compiled kernels; -1 is every thread numba has.
+        The result does not depend on it.
+    knowledge : Knowledge, optional
+        What is known of the graph beforehand, such as arcs, forbidden arcs or the
+        order in time of the variables; see :class:`~causalbase.Knowledge`.
+
+    Attributes
+    ----------
+    dag_ : DAG
+        The learned network.
+    cpdag_ : PDAG
+        Its Markov equivalence class, or the part of it that agrees with
+        `knowledge`.
+    score_ : float
+        The score of `dag_` under `criterion`, with the structure prior chosen
+        (with ``prior="tetrad"``, the value Tetrad reports).
+    adjacency_ : pandas.DataFrame
+        `cpdag_` with the variable names: ``A[i, j] = 1`` and ``A[j, i] = 0`` is
+        ``i -> j``, and both set is an undirected edge.
+    n_features_in_ : int
+        Number of variables.
+    feature_names_in_ : ndarray of str
+        Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
+    n_iter_ : int
+        Operators applied.
+    trace_ : list of tuple
+        ``(seconds, steps, score)`` at the start and after each phase that
+        changed the graph.
+
+    Examples
+    --------
+    A chain, of which observations alone give no direction:
+
+    >>> import numpy as np
+    >>> from causalbase import GIES
+    >>> rng = np.random.default_rng(0)
+    >>> dose = [None] * 500 + ["dose"] * 500
+    >>> x = rng.normal(size=1000)
+    >>> x[500:] += 3  # the experiment
+    >>> y = x + rng.normal(size=1000)
+    >>> z = y + rng.normal(size=1000)
+    >>> import pandas as pd
+    >>> data = pd.DataFrame({"dose": x, "marker": y, "outcome": z})
+    >>> GIES("gaussian_bic").fit(data[:500]).cpdag_.directed_edges()
+    []
+    >>> model = GIES("gaussian_bic").fit(data, interventions=dose)
+    >>> model.cpdag_.directed_edges()
+    [(0, 1), (1, 2)]
+    """
+
+    def __init__(
+        self,
+        criterion: ScoreName = "bdeu",
+        ess: float = 1.0,
+        expected_parents: float | None = 1.0,
+        prior: Prior = "bernoulli",
+        penalty_discount: float = 1.0,
+        alpha_w: float | None = None,
+        degree: int = 3,
+        missing: Missing = "error",
+        max_parents: int | None = None,
+        max_t_size: int | None = None,
+        required: Sequence[PairLike] | None = None,
+        forbidden: Sequence[PairLike] | None = None,
+        one_edge_faithfulness: bool = False,
+        turning: bool = True,
+        n_jobs: int = 1,
+        knowledge: Knowledge | None = None,
+    ) -> None:
+        self.criterion = criterion
+        self.ess = ess
+        self.expected_parents = expected_parents
+        self.prior = prior
+        self.penalty_discount = penalty_discount
+        self.alpha_w = alpha_w
+        self.degree = degree
+        self.missing = missing
+        self.max_parents = max_parents
+        self.max_t_size = max_t_size
+        self.required = required
+        self.forbidden = forbidden
+        self.one_edge_faithfulness = one_edge_faithfulness
+        self.turning = turning
+        self.n_jobs = n_jobs
+        self.knowledge = knowledge
 
 
 class XGES(GES):
@@ -255,6 +416,9 @@ class XGES(GES):
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
     n_iter_ : int
         Operators applied, those of rejected forced deletions included.
     trace_ : list of tuple
@@ -404,6 +568,9 @@ class HillClimbing(ScoreEstimator):
         Number of variables.
     feature_names_in_ : ndarray of str
         Variable names.
+    targets_ : list of tuple of int, or None
+        The distinct sets of columns that the rows intervened on, an empty one
+        for observations; None if :meth:`fit` got no interventions.
     n_iter_ : int
         Moves applied, perturbations excluded.
     trace_ : list of tuple

@@ -23,7 +23,7 @@ def test_cpdag_and_extension_match_the_reference() -> None:
         rng = np.random.default_rng(seed)
         n = int(rng.integers(2, 40))
         dag = _random_dag(n, float(rng.uniform(0.02, 0.4)), rng)
-        cpdag = k.cpdag_of_dag(dag)
+        cpdag = k.cpdag_of_dag(dag, k.NO_CUT)
         assert np.array_equal(np.asarray(cpdag, dtype=np.uint8), ref.cpdag_of_dag(dag))
         pdag = np.asarray(cpdag, dtype=np.uint8)
         got, ok = k.consistent_extension(pdag)
@@ -74,7 +74,7 @@ def test_complete_marks_gives_the_reference_cpdag() -> None:
         want = np.asarray(ref.cpdag_of_dag(dag), dtype=np.uint8)
         nbr, deg = _neighbour_lists(pdag, rng)
         got = pdag.copy()
-        pairs, ok = k.complete_marks(got, nbr, deg)
+        pairs, ok = k.complete_marks(got, nbr, deg, k.NO_CUT)
         assert ok
         assert np.array_equal(got, want)
         assert sorted(pairs.tolist()) == ref.changed_pairs(pdag, want).tolist()
@@ -90,7 +90,7 @@ def test_complete_marks_on_arbitrary_pdags_matches_the_reference() -> None:
         dag, ok_ref = ref.consistent_extension(adj)
         nbr, deg = _neighbour_lists(adj, rng)
         got = adj.copy()
-        pairs, ok = k.complete_marks(got, nbr, deg)
+        pairs, ok = k.complete_marks(got, nbr, deg, k.NO_CUT)
         assert ok == ok_ref
         if ok:
             want = np.asarray(ref.cpdag_of_dag(dag), dtype=np.uint8)

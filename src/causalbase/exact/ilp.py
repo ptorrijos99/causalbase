@@ -43,7 +43,9 @@ from causalbase.exact.dp import (
 )
 from causalbase.graph import DAG
 from causalbase.scores._compiled import engine_of
+from causalbase.scores._interventional import score_at
 from causalbase.scores.gaussian import _GaussianScore
+from causalbase.search._engine import cut_of
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
@@ -184,7 +186,7 @@ def limited_candidates(
     possible parents and every required arc, those with more of the required
     parents first.
     """
-    score = engine_of(score)
+    score = engine_of(score_at(score, v))
     _check_width(int(score.n_vars))
     others = possible_parents(int(score.n_vars), v, knowledge)
     with numba_threads(_threads_of(score)):
@@ -551,4 +553,4 @@ def _ilp_search(
         "dual_bound": model.getDualbound(),
         "n_clusters": len(added),
     }
-    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge)
+    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge, cut_of(score))

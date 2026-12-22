@@ -66,9 +66,11 @@ from causalbase.graph import DAG
 from causalbase.knowledge import constraints_on
 from causalbase.scores._compiled import CompiledBDeu, engine_of
 from causalbase.scores._family import FamilyScore
+from causalbase.scores._interventional import score_at
 from causalbase.scores._kernels import likelihood
 from causalbase.scores.bdeu import BICScore
 from causalbase.scores.gaussian import _GaussianScore
+from causalbase.search._engine import cut_of
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
@@ -461,7 +463,7 @@ def parent_set_scores(
     the kernels of :mod:`causalbase.exact._gaussian`, and any other score by
     :func:`walk_parent_sets`. A score uses as many threads as its ``n_jobs``.
     """
-    score = engine_of(score)
+    score = engine_of(score_at(score, v))
     if others is None:
         others = possible_parents(int(score.n_vars), v, None)
     m = len(others)
@@ -618,7 +620,7 @@ def _dp_search(
         "time_dp": t2 - t1,
         "max_candidate_size": sizes,
     }
-    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge)
+    return SearchResult(dag, best, 0, [(t2 - t0, 0, best)], info, knowledge, cut_of(score))
 
 
 def exact_search(

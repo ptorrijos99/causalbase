@@ -27,13 +27,14 @@ import numpy as np
 from causalbase._validation import check_count, check_time_limit, resolve_seed
 from causalbase.data import ContinuousDataset, DiscreteDataset
 from causalbase.graph import DAG
-from causalbase.graph.cpdag import dag_to_cpdag
+from causalbase.graph.cpdag import class_of
 from causalbase.knowledge import constraints_on
 from causalbase.order.evaluator import OrderScorer
 from causalbase.order.insertion import InsertionSearch
 from causalbase.order.pairs import pair_polish
 from causalbase.scores._compiled import engine_of
 from causalbase.search import SearchResult, ges, xges
+from causalbase.search._engine import cut_of
 
 if TYPE_CHECKING:
     from causalbase.knowledge import Constraints, Knowledge
@@ -201,7 +202,7 @@ class PolishedILS:
         """
         if self.polish == "none":
             return dag
-        cells = np.packbits(dag_to_cpdag(dag).adjacency())
+        cells = np.packbits(class_of(dag, cut_of(self._family)).adjacency())
         key = hashlib.blake2b(cells.tobytes(), digest_size=16).digest()
         found = self._polished.get(key)
         if found is None:
@@ -290,7 +291,13 @@ class PolishedILS:
                     trace.append((time.perf_counter() - t0, iterations, score))
                 best_order, best, best_score = cand_order, cand, score
         return SearchResult(
-            best, best_score, iterations, trace, {"accepted": accepted}, self.knowledge
+            best,
+            best_score,
+            iterations,
+            trace,
+            {"accepted": accepted},
+            self.knowledge,
+            cut_of(self._family),
         )
 
 

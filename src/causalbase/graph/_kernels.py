@@ -6,23 +6,63 @@ A matrix ``A`` encodes a PDAG: ``A[u, v] = 1`` and ``A[v, u] = 0`` is the edge
 The routines that take `nbr` and `deg` also read the skeleton as padded
 neighbour lists: ``nbr[v, :deg[v]]`` are the nodes adjacent to `v`, in no
 particular order. They cost time in the number of edges, not in ``n ** 2``.
+
+Under interventions, two equivalent DAGs also agree on the edges that some
+target cuts, those with one end in it (Hauser and Bühlmann, 2012). The matrix
+`cut` marks those pairs, and is empty without interventions. Labelling needs
+nothing else: a node that points at every variable of a target, and is known
+to, compels what it compels in Chickering's algorithm, all the edges into a
+node that has a parent across a cut.
 """
 
 from __future__ import annotations
+
+from numbers import Integral
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numba import njit
 
 from causalbase._numba import helper
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 __all__ = [
+    "NO_CUT",
     "complete_marks",
     "consistent_extension",
     "cpdag_of_dag",
+    "cut_by",
+    "cut_of",
     "extends_within",
     "link",
     "unlink",
 ]
+
+NO_CUT = np.zeros((0, 0), dtype=np.uint8)
+"""The `cut` of data without interventions."""
+
+
+def cut_by(n: int, targets: Iterable[int | Iterable[int]] | None) -> np.ndarray:
+    """Return which pairs of the `n` nodes some target has only one of, or :data:`NO_CUT`."""
+    rows = []
+    for target in targets or ():
+        row = np.zeros(n, dtype=np.bool_)
+        for v in (target,) if isinstance(target, Integral) else target:  # type: ignore[union-attr]
+            if not isinstance(v, Integral) or not 0 <= int(v) < n:
+                raise ValueError(f"a target holds {v!r}, which is not a node of the graph")
+            row[v] = True
+        rows.append(row)
+    return cut_of(np.array(rows)) if rows else NO_CUT
+
+
+def cut_of(inside: np.ndarray) -> np.ndarray:
+    """Return what :func:`cut_by` does, given whether each target (a row) holds each node."""
+    member = inside.astype(np.float64)
+    apart = member.T @ (1 - member) > 0
+    cut: np.ndarray = (apart | apart.T).astype(np.uint8)
+    return cut if cut.any() else NO_CUT
 
 
 @njit(cache=True)
@@ -121,8 +161,9 @@ def consistent_extension(adj: np.ndarray) -> tuple[np.ndarray, bool]:
 
 
 @njit(cache=True)
-def cpdag_of_dag(dag: np.ndarray) -> np.ndarray:
+def cpdag_of_dag(dag: np.ndarray, cut: np.ndarray) -> np.ndarray:
     """Return the CPDAG of `dag`, by Chickering's (1995) edge labelling."""
+    cuts = cut.shape[0] > 0
     n = dag.shape[0]
     # Parents of each node in index order, and children for the topological sort.
     pptr = np.zeros(n + 1, dtype=np.int64)
@@ -187,6 +228,10 @@ def cpdag_of_dag(dag: np.ndarray) -> np.ndarray:
         for e in range(lo, hi):
             x = ranked[e]
             if label[x, y] != 0:
+                continue
+            if cuts and cut[x, y]:
+                for z_i in range(lo, hi):
+                    label[pa[z_i], y] = 1
                 continue
             settled = False
             for w_i in range(pptr[x], pptr[x + 1]):
@@ -353,7 +398,9 @@ def extends_within(
 
 
 @njit(cache=True)
-def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[np.ndarray, bool]:
+def complete_marks(
+    adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray, cut: np.ndarray
+) -> tuple[np.ndarray, bool]:
     """Turn the PDAG `adj` into the CPDAG of the class it extends to, in place.
 
     Returns the pairs ``(u, v)``, ``u < v``, whose marks changed, in no order,
@@ -368,6 +415,7 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
     """
     n = adj.shape[0]
     cap = nbr.shape[1]
+    cuts = cut.shape[0] > 0
 
     rank = np.empty(n, dtype=np.int64)  # position in the removal order
     by_rank = np.empty(n, dtype=np.int64)
@@ -397,6 +445,10 @@ def complete_marks(adj: np.ndarray, nbr: np.ndarray, deg: np.ndarray) -> tuple[n
             if label[y, a] != 0:
                 continue
             x = nbr[y, a]
+            if cuts and cut[x, y]:
+                for j in range(k):
+                    label[y, slots[j]] = 1
+                continue
             settled = False
             for b in range(deg[x]):
                 w = nbr[x, b]

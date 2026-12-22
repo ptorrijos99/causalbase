@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from causalbase._parallel import n_threads
+from causalbase.graph._kernels import NO_CUT
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -74,6 +75,9 @@ class FamilyScore:
     #: XGES then never come back to a graph they have left; otherwise they check for
     #: it at every step. A new score is assumed not to be, which is always safe.
     score_equivalent: bool = False
+
+    #: The pairs of variables that interventions cut (causalbase.graph._kernels).
+    _cut: npt.NDArray[np.uint8] = NO_CUT
 
     def __init__(self, n_vars: int, expected_parents: float | None, *, n_jobs: int = 1) -> None:
         if expected_parents is not None and not expected_parents > 0:
