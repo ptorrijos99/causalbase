@@ -22,6 +22,8 @@ from causalbase.search._ges import _check_limit, _check_score, _start, member, v
 from causalbase.search._result import SearchResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from causalbase.graph import DAG, PDAG
     from causalbase.knowledge import Constraints, Knowledge
     from causalbase.scores import Score
@@ -121,9 +123,16 @@ def xges(
         free = engine.rules.allowed.copy()
         # As in the climb, a score that is not score-equivalent can bring the rounds back
         # to a graph they started from; they stop then (never with a score-equivalent one).
+        # Nor are its claimed gains the real ones, so what they lead to is scored instead.
         seen = {climb.key()} if engine.check_cycles else None
+
+        def gain(old: Climb, new: Climb, claimed: float) -> float:
+            if not engine.check_cycles:
+                return claimed
+            return value(score, new.pdag(), known) - value(score, old.pdag(), known)
+
         while True:
-            climb, done = _force_deletions(engine, climb, tol)
+            climb, done = _force_deletions(engine, climb, tol, gain)
             steps += done
             rounds += 1
             now = value(original, climb.pdag(), known)
@@ -134,7 +143,7 @@ def xges(
             engine.rules.allowed[:] = free
             again = _again(climb, engine)
             steps += engine.climb(again, _XGES0)
-            if again.gain <= tol or (seen is not None and again.key() in seen):
+            if gain(climb, again, again.gain) <= tol or (seen is not None and again.key() in seen):
                 break
             climb = again
             if seen is not None:
@@ -150,15 +159,18 @@ def _again(climb: Climb, engine: Engine) -> Climb:
     return Climb(graph, engine.n, engine.words, pending=True)
 
 
-def _force_deletions(engine: Engine, climb: Climb, tol: float) -> tuple[Climb, int]:
+def _force_deletions(
+    engine: Engine, climb: Climb, tol: float, gain: Callable[[Climb, Climb, float], float]
+) -> tuple[Climb, int]:
     """Try each Delete, improving or not, followed by XGES-0; keep any gain.
 
     A trial starts from what the forced deletion changed, since the rest of the
     graph is at XGES-0's optimum, and ends at XGES-0's optimum again. Each pass
     tries the Deletes of the graph it started from, best first, re-derived on
     the current graph; a pass that accepts none ends the search. Accepting
-    needs a gain above `tol`. Returns the climb it ends at and the operators
-    applied; the bars it leaves are in the rules of `engine`.
+    needs a `gain`, of one climb over another given the gain claimed, above
+    `tol`. Returns the climb it ends at and the operators applied; the bars it
+    leaves are in the rules of `engine`.
     """
     allowed = engine.rules.allowed
     bar = np.uint8(1 << DELETE)
@@ -182,7 +194,7 @@ def _force_deletions(engine: Engine, climb: Climb, tol: float) -> tuple[Climb, i
             allowed[x, y] = before & bar  # neither an Insert nor a Reverse may bring it back
             trial = engine.force(climb, DELETE, x, y, subset)
             steps += engine.climb(trial, _XGES0, exhaustive=False)
-            if delta + trial.gain <= tol or trial.key() == climb.key():
+            if trial.key() == climb.key() or gain(climb, trial, delta + trial.gain) <= tol:
                 allowed[x, y] = before
                 continue
             climb = trial

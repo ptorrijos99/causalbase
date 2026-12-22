@@ -262,10 +262,25 @@ class Engine:
         Edits `climb` and returns the operators applied. See
         :func:`causalbase.search._kernels.climb` for `exhaustive`. With a score
         that is not score-equivalent a step may claim a gain the class does not
-        have; the climb then stops when it returns to a graph it has left, with
-        the gain it had claimed on reaching it.
+        have, and the climb return to a graph it has left. It then goes on from
+        there, with the gain it had claimed on reaching it, without Reverses; if
+        that happens again, with Inserts and then Deletes alone, which cannot.
         """
-        order = np.array(tuple(kinds), dtype=np.int64)
+        kinds = tuple(kinds)
+        before = climb.steps
+        if self._climb(climb, kinds, exhaustive) and len(kinds) > 1:
+            fewer = tuple(k for k in kinds if k != kernels.REVERSE)
+            stages: list[tuple[int, ...]] = [(k,) for k in (kernels.INSERT, kernels.DELETE)]
+            if fewer != kinds and not self._climb(climb, fewer, exhaustive):
+                stages = []
+            for stage in stages:
+                climb.state.pending[:] = True
+                self._climb(climb, tuple(k for k in stage if k in kinds), exhaustive)
+        return climb.steps - before
+
+    def _climb(self, climb: Climb, kinds: tuple[int, ...], exhaustive: bool) -> bool:
+        """Climb with `kinds`, and return whether it stopped because a graph came back."""
+        order = np.array(kinds, dtype=np.int64)
         turns = True if kernels.REVERSE in order else None
         before = climb.steps
         seen = {climb.key(): climb.gain} if self.check_cycles else None
@@ -293,11 +308,10 @@ class Engine:
                 key = climb.key()
                 if key in seen:
                     climb.state.gain[0] = seen[key]
-                    break
+                    return True
                 seen[key] = climb.gain
             if status == kernels.DONE:
-                break
-        return climb.steps - before
+                return False
 
     def force(self, climb: Climb, kind: int, x: int, y: int, subset: Iterable[int]) -> Climb:
         """Return a climb from the graph of `climb`, not modified, after one operator.

@@ -431,6 +431,33 @@ def test_the_searches_stop_with_a_score_that_is_not_score_equivalent(
         assert result.dag.num_nodes == n_vars
 
 
+class Curved(FamilyScore):
+    """The BIC of a node on the powers of its parents, by which some arcs fit one way round only."""
+
+    def __init__(self, x: np.ndarray) -> None:
+        super().__init__(x.shape[1], 1.0)
+        z = (x - x.mean(axis=0)) / x.std(axis=0)
+        self.x, self.powers = z, [np.column_stack([v, v**2, v**3]) for v in z.T]
+
+    def compute_family(self, node: int, parents: np.ndarray) -> float:
+        design = np.column_stack([np.ones(len(self.x)), *(self.powers[u] for u in parents)])
+        rest = self.x[:, node] - design @ np.linalg.lstsq(design, self.x[:, node], rcond=None)[0]
+        n = len(rest)
+        return -n / 2 * np.log(rest @ rest / n) - np.log(n) / 2 * design.shape[1]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_xges_goes_on_when_a_graph_comes_back(seed) -> None:
+    """A Reverse may claim a gain both ways round; that must not end the search."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=(300, 6))
+    for v in range(1, 6):
+        for u in rng.choice(v, min(v, 2), replace=False):
+            x[:, v] += x[:, u] ** 2 / 2
+    score = Curved(x)
+    assert xges(score).score >= ges(score).score - 1e-6
+
+
 def test_the_cycle_check_runs_only_for_scores_that_are_not_score_equivalent(monkeypatch) -> None:
     """BDeu, BIC and the Gaussian scores give the same score to every DAG of a class, so the
     searches skip the check; BDs and scores the library does not know keep it."""
