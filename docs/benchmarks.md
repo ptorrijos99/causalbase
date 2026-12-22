@@ -1,6 +1,6 @@
 # Benchmarks
 
-The networks are those of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/), with 5000 rows sampled from each. The score-based searches ran on one thread of an Intel Xeon E5-2650 at 2 GHz, a server processor of 2012, so a recent laptop should be faster; PC, CD-NOD and the versions before 0.3.0 were timed on a laptop. Structures and scores are exact, and timings vary from run to run.
+The networks are those of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/), with 5000 rows sampled from each. The score-based searches ran on one thread of an Intel Xeon E5-2650 at 2 GHz, a server processor of 2012, so a recent laptop should be faster; the versions before 0.3.0 were timed on a laptop. Structures and scores are exact, and timings vary from run to run.
 
 ## Every estimator on the bundled networks
 
@@ -127,45 +127,45 @@ The same algorithm need not give the same graph in two libraries. pcalg's GES ad
 
 ## PC and CD-NOD against causal-learn
 
-`PC` and `CDNOD` against causal-learn 0.1.4.4's `pc` and `cdnod` with their defaults, at `alpha=0.05`, after a warm-up run so that compilation is not counted, and the best of three runs on the networks under 100 variables. The chi-square test runs on the sample of each network; Fisher's z on 5000 rows of a linear Gaussian model on the same graph; CD-NOD, with Fisher's z, on 6000 rows from three domains in which about a third of the variables change the mean of their noise. All of it ran on a laptop. causalbase runs on one thread (`n_jobs=1`) and on every thread (`n_jobs=-1`); causal-learn has one, and its runs were stopped at 900 s. Seconds, with the number of tests causalbase ran and the speedup on one thread:
+`PC` and `CDNOD` against causal-learn 0.1.4.8's `pc` and `cdnod` with their defaults, at `alpha=0.05`, after a warm-up run so that compilation is not counted. The chi-square test runs on the sample of each network; Fisher's z on 5000 rows of a linear Gaussian model on the same graph; CD-NOD, with Fisher's z, on 6000 rows from three domains in which about a third of the variables change the mean of their noise. causalbase runs on one thread (`n_jobs=1`) and on 16; causal-learn has one, and it was not run on `link` and `munin`. Seconds, with the number of tests causalbase ran and the speedup on one thread:
 
 PC with the chi-square test:
 
-| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, 16 threads | Speedup | Same graph |
 |---|---:|---:|---:|---:|---:|---:|---|
-| alarm | 37 | 7,642 | 3.01 | 0.115 | 0.029 | 26x | Yes |
-| hailfinder | 56 | 14,004 | 5.63 | 0.157 | 0.036 | 36x | Yes |
-| hepar2 | 70 | 32,921 | 14.3 | 0.755 | 0.133 | 19x | Yes |
-| win95pts | 76 | 28,166 | 12.8 | 0.575 | 0.076 | 22x | Yes |
-| andes | 223 | 193,635 | 210 | 3.49 | 0.652 | 60x | Yes |
-| link | 724 | 9,187,042 | | 519 | 50.5 | | |
-| munin | 1041 | 120,342,401 | | | 158 | | |
+| alarm | 37 | 7,642 | 4.30 | 0.199 | 0.058 | 22x | Yes |
+| hailfinder | 56 | 14,004 | 7.89 | 0.346 | 0.091 | 23x | Yes |
+| hepar2 | 70 | 32,921 | 20.1 | 0.961 | 0.240 | 21x | Yes |
+| win95pts | 76 | 28,166 | 16.5 | 0.650 | 0.151 | 25x | Yes |
+| andes | 223 | 193,635 | 204 | 4.70 | 1.06 | 44x | Yes |
+| link | 724 | 9,187,042 | | 631 | 64.8 | | |
+| munin | 1041 | 120,342,401 | | | 162 | | |
 
 PC with Fisher's z:
 
-| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, 16 threads | Speedup | Same graph |
 |---|---:|---:|---:|---:|---:|---:|---|
-| alarm | 37 | 11,543 | 1.80 | 0.011 | 0.012 | 160x | Yes |
-| hailfinder | 56 | 1,149,046 | 177 | 0.460 | 0.067 | 385x | Yes |
-| hepar2 | 70 | 197,814 | 34.0 | 0.086 | 0.047 | 394x | Yes |
-| win95pts | 76 | 40,152 | 9.03 | 0.032 | 0.033 | 283x | Yes |
-| andes | 223 | 1,921,235 | > 900 | 0.999 | 0.598 | > 900x | |
-| link | 724 | 29,051,252 | | 9.76 | 3.33 | | |
+| alarm | 37 | 9,572 | 2.79 | 0.018 | 0.008 | 151x | Yes |
+| hailfinder | 56 | 1,142,514 | 307 | 0.654 | 0.065 | 470x | Yes |
+| hepar2 | 70 | 394,786 | 107 | 0.232 | 0.033 | 460x | All but 2 edges |
+| win95pts | 76 | 45,877 | 14.3 | 0.058 | 0.016 | 247x | Yes |
+| andes | 223 | 1,012,467 | 408 | 0.575 | 0.107 | 709x | Yes |
+| link | 724 | 13,450,408 | | 6.50 | 1.10 | | |
 
 CD-NOD with Fisher's z:
 
-| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, every thread | Speedup | Same graph |
+| Network | Variables | Tests | causal-learn | causalbase, 1 thread | causalbase, 16 threads | Speedup | Same graph |
 |---|---:|---:|---:|---:|---:|---:|---|
-| alarm | 37 | 19,039 | 3.05 | 0.016 | 0.015 | 188x | Yes |
-| hailfinder | 56 | 318,250 | 49.1 | 0.132 | 0.043 | 373x | All but one edge |
-| hepar2 | 70 | 226,924 | 38.1 | 0.091 | 0.045 | 417x | Yes |
-| win95pts | 76 | 179,946 | 32.3 | 0.091 | 0.050 | 355x | All but one edge |
-| andes | 223 | 3,456,682 | > 900 | 1.27 | 0.659 | > 700x | |
-| link | 724 | 2,199,638,674 | | | 183 | | |
+| alarm | 37 | 31,944 | 8.46 | 0.030 | 0.021 | 280x | All but 1 edge |
+| hailfinder | 56 | 358,977 | 82.3 | 0.205 | 0.041 | 402x | All but 3 edges |
+| hepar2 | 70 | 311,746 | 73.4 | 0.162 | 0.044 | 453x | Yes |
+| win95pts | 76 | 215,136 | 53.4 | 0.125 | 0.025 | 427x | All but 7 edges |
+| andes | 223 | 6,924,225 | 2304 | 2.33 | 0.750 | 988x | All but 16 edges |
+| link | 724 | 5,695,009,559 | | | 353 | | |
 
-Both libraries run the same tests and return the same graph wherever causal-learn's is acyclic. The two exceptions are CD-NOD on `hailfinder` and `win95pts`, where a collider closes a directed cycle in causal-learn's graph and causalbase, which does not orient it, points that one edge the other way. The gap is narrower with the discrete tests because a test reads every row in either library, and what causalbase saves is the Python around each test and the counting it carries over from one conditioning set to the next. Fisher's z works from the correlation matrix, so a test costs microseconds and nearly all of causal-learn's time goes to the Python around it. Threads pay off when a level has many pairs with many sets to test, as on the larger networks, and do little on `alarm`, which takes milliseconds either way.
+Both libraries run the same tests and find the same skeleton in every case. They orient some edges in different ways on five of the networks, those in which two colliders ask for opposite directions and causal-learn's graph ends with a directed cycle; causalbase's never has one. The gap is narrower with the discrete tests because a test reads every row in either library, and what causalbase saves is the Python around each test and the counting it carries over from one conditioning set to the next. Fisher's z works from the correlation matrix, so a test costs microseconds and nearly all of causal-learn's time goes to the Python around it. Threads pay off when a level has many pairs with many sets to test, as on the larger networks, and do little on `alarm`, which takes milliseconds either way.
 
-The cost of PC is the number of tests, and that follows the number of subsets of the neighbours of the densest variables more than the number of variables. On `munin` the chi-square search ends at level 5. Fisher's z on its linear Gaussian data, though, keeps a variable with 35 neighbours: level 8 alone runs 511 million tests in 50 s on every thread, each level costing about two and a half times the one before, so that run was stopped. The chi-square search on `pathfinder` and `pigs` grows in the same way (23 million tests at level 4 and 27 million at level 5). `max_cond_size` bounds the levels, and the cost with them, at the price of the separations that need larger sets.
+The cost of PC is the number of tests, and that follows the number of subsets of the neighbours of the densest variables more than the number of variables: CD-NOD on `link` runs 5.7 billion, nearly fifty times those of the chi-square search on the larger `munin`. `max_cond_size` bounds the levels, and the cost with them, at the price of the separations that need larger sets.
 
 ## Against earlier versions
 
