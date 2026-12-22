@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from causalbase.constraint.pc import Pair, _check_args, _skeleton, _test_level
+from causalbase.constraint.pc import Pair, _check_args, _check_size, _skeleton, _test_level
 from causalbase.graph import _pag_kernels as kernels
 from causalbase.graph._pag_kernels import ARROW, CIRCLE
 from causalbase.graph.pag import PAG
@@ -169,6 +169,7 @@ def fci(
     alpha: float = 0.05,
     max_cond_size: int | None = None,
     knowledge: Knowledge | None = None,
+    max_dsep_size: int | None = 3,
 ) -> FCIResult:
     """Learn a PAG with the FCI algorithm, which allows for latent variables.
 
@@ -184,6 +185,10 @@ def fci(
         The order in time of the variables: its tiers, roots and leaves. A
         variable does not cause those before it, and no pair is tested given
         what comes after both.
+    max_dsep_size : int or None, default=3
+        Largest conditioning set of the second search, over the sets that go
+        beyond the neighbours. ``None`` is no limit, and its tests can then be
+        billions with some tens of variables.
 
     Returns
     -------
@@ -192,11 +197,18 @@ def fci(
     Raises
     ------
     ValueError
-        If `alpha` is not in (0, 1), `max_cond_size` is negative, or
-        `knowledge` has something else than an order.
+        If `alpha` is not in (0, 1), `max_cond_size` or `max_dsep_size` is
+        negative, or `knowledge` has something else than an order.
 
     Notes
     -----
+    The second search looks for the separations that latent variables take out
+    of the reach of the first, and few of them need large sets: on samples of
+    linear models with 25 to 100 variables, going beyond three changes the
+    graph little, for the better or the worse, and takes from ten to a hundred
+    times longer. With tests that never err, a pair that only a larger set
+    separates keeps its edge.
+
     The data must not be selected by a consequence of the variables: marks
     that only selection bias can explain are not looked for. On a sample the
     tests may contradict each other; a mark that would close a directed cycle is
@@ -211,6 +223,7 @@ def fci(
     [(0, 'o->', 1), (1, '<->', 2), (3, 'o->', 2)]
     """
     _check_args(alpha, max_cond_size)
+    _check_size("max_dsep_size", max_dsep_size)
     alpha = float(alpha)
     later = _later(knowledge, test)
     within = None if later is None else ~later
@@ -230,7 +243,8 @@ def fci(
         if more.any():
             parts.append((near, inside & more, inside))
     size = 0
-    while parts and (max_cond_size is None or size < max_cond_size):
+    limit = min((s for s in (max_cond_size, max_dsep_size) if s is not None), default=len(adj))
+    while parts and size < limit:
         size += 1
         removed = np.zeros_like(adj)
         busy = False

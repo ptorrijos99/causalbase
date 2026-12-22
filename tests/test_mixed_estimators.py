@@ -9,7 +9,7 @@ from causalbase.graph.cpdag import dag_to_cpdag
 
 # Hill climbing with a tabu list, since a plain climb stops at a local optimum here.
 MORE = {
-    HillClimbing: {"tabu_length": 10, "max_tabu_moves": 10},
+    HillClimbing: {"tabu_length": 30, "max_tabu_moves": 30},
     FLOP: {"max_iter": 2, "time_limit": None},
     OrderSearch: {"time_limit": 1.0},
 }

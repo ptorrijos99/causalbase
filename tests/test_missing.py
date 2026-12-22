@@ -132,7 +132,7 @@ def test_moments_survive_columns_that_others_determine(numbers):
 @pytest.mark.parametrize("criterion", ["gaussian_bic", "bge", "mixed_bic"])
 def test_scores_of_amounts(numbers, model, criterion):
     more = {
-        HillClimbing: {"tabu_length": 10, "max_tabu_moves": 10},
+        HillClimbing: {"tabu_length": 30, "max_tabu_moves": 30},
         FLOP: {"max_iter": 2, "time_limit": None},
     }.get(model, {})
     fitted = model(criterion=criterion, missing="em", degree=1, **more)

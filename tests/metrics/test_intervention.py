@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import itertools
-import json
-import os
-import shutil
-import subprocess
-import sys
 
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from _r import rscript, run_r
 from causalbase.graph import DAG
 from causalbase.metrics import shd, sid
 
@@ -133,9 +129,8 @@ def test_matches_a_brute_force_from_the_definitions(p: int, seed: int) -> None:
     assert sid(truth, est) == _brute_sid(truth, est)
 
 
-R_SCRIPT = """
+R_CODE = """
 suppressPackageStartupMessages(library(SID))
-payload <- jsonlite::fromJSON("{infile}", simplifyVector = FALSE)
 out <- numeric(length(payload))
 for (i in seq_along(payload)) {
   p <- payload[[i]]$p
@@ -145,34 +140,7 @@ for (i in seq_along(payload)) {
 }
 cat(jsonlite::toJSON(out))
 """
-CHECK = (
-    'q(status = if (requireNamespace("SID", quietly=TRUE) '
-    '&& requireNamespace("jsonlite", quietly=TRUE)) 0 else 1)'
-)
-
-
-def _r_env() -> dict[str, str]:
-    """The environment without this Python's folders on PATH, whose DLLs can crash R on Windows."""
-    prefix = os.path.normcase(sys.prefix)
-    path = [
-        d
-        for d in os.environ.get("PATH", "").split(os.pathsep)
-        if not os.path.normcase(d).startswith(prefix)
-    ]
-    return {**os.environ, "PATH": os.pathsep.join(path)}
-
-
-def _rscript() -> str | None:
-    exe = shutil.which("Rscript")
-    if exe is None:
-        return None
-    probe = subprocess.run(  # noqa: S603
-        [exe, "-e", CHECK], capture_output=True, check=False, env=_r_env()
-    )
-    return exe if probe.returncode == 0 else None
-
-
-RSCRIPT = _rscript()
+RSCRIPT = rscript("SID")
 
 
 @pytest.mark.skipif(RSCRIPT is None, reason="needs R with the SID and jsonlite packages")
@@ -193,12 +161,5 @@ def test_agrees_with_the_r_package(tmp_path) -> None:
         for t, e in pairs
     ]
     assert RSCRIPT is not None
-    infile = tmp_path / "pairs.json"
-    infile.write_text(json.dumps(payload))
-    script = tmp_path / "sid.R"
-    script.write_text(R_SCRIPT.replace("{infile}", infile.as_posix()))
-    run = subprocess.run(  # noqa: S603
-        [RSCRIPT, str(script)], capture_output=True, text=True, check=True, env=_r_env()
-    )
-    expected = json.loads(run.stdout)
+    expected = run_r(RSCRIPT, R_CODE, payload, tmp_path)
     assert [sid(t, e) for t, e in pairs] == [int(v) for v in expected]

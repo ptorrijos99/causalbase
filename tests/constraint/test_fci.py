@@ -48,7 +48,7 @@ def test_separations_beyond_the_neighbours(seed):
         dag = DAG.from_edges(n, edges)
     except CycleError:
         pytest.skip("not a DAG")
-    result = fci(DSeparation(dag, latent=[5, 6]))
+    result = fci(DSeparation(dag, latent=[5, 6]), max_dsep_size=None)
     assert result.pag == dag_to_pag(dag, [5, 6])
     if seed == 0:
         assert result.n_removed_later == 1 and result.sepsets[(0, 4)] == (1, 2, 3)
@@ -133,6 +133,22 @@ def test_a_sample_never_gives_a_directed_cycle(seed):
     DAG.from_edges(12, pag.directed_edges())  # raises if there is one
 
 
+def test_the_second_search_stops_at_the_size_it_is_told():
+    dag = DAG.from_edges(7, [(5, 0), (5, 1), (6, 3), (6, 4), (2, 1), (2, 3), (1, 4), (3, 0)])
+    oracle_test = DSeparation(dag, latent=[5, 6])  # 0 and 4 are apart given three variables
+    assert fci(oracle_test, max_dsep_size=2).n_removed_later == 0
+    assert fci(oracle_test, max_dsep_size=3).n_removed_later == 1
+    assert fci(oracle_test, max_cond_size=2).n_removed_later == 0
+
+    x = _sample(random_latent(14, 4, 34, seed=1), 300, seed=1)[:, :14]
+    test = FisherZ(x)
+    tests = [fci(test, max_dsep_size=size).n_tests for size in (0, 1, 2, 3, 4, None)]
+    assert tests == sorted(tests) and tests[3] < tests[4] < tests[5]
+    assert tests[0] == pc(test).n_tests
+    assert fci(test).n_tests == tests[3] == FCI().fit(x).n_tests_
+    assert FCI(max_dsep_size=1).fit(x).n_tests_ == tests[1]
+
+
 def test_the_estimator():
     dag = DAG.from_edges(5, [(0, 1), (3, 2), (4, 1), (4, 2)])
     frame = pd.DataFrame(_sample(dag, 4000, seed=0)[:, :4], columns=list("abcd"))
@@ -150,6 +166,8 @@ def test_the_estimator():
         FCI(alpha=2).fit(frame)
     with pytest.raises(ValueError, match="max_cond_size"):
         FCI(max_cond_size=-1).fit(frame)
+    with pytest.raises(ValueError, match="max_dsep_size"):
+        FCI(max_dsep_size=-1).fit(frame)
     with pytest.raises(TypeError, match="FCI"):
         Bootstrap(FCI()).fit(frame)
 

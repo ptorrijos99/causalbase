@@ -273,6 +273,10 @@ class FCI(_ConstraintEstimator):
         :class:`~causalbase.constraint.MixedTest`.
     max_cond_size : int or None, default=None
         Largest conditioning set tested. ``None`` is no limit.
+    max_dsep_size : int or None, default=3
+        Largest conditioning set of the second search, over the sets that go
+        beyond the neighbours. ``None`` is no limit, and its tests can then be
+        billions with some tens of variables.
     n_jobs : int, default=1
         Threads that test the pairs of a level of the skeleton search; -1 is
         every thread numba has. The result does not depend on it.
@@ -314,7 +318,7 @@ class FCI(_ConstraintEstimator):
     The price of asking for less is learning less: with every common cause in
     the data, FCI leaves circles where PC draws arcs. It also runs more tests,
     because two variables may only be separated by sets that have more than
-    their neighbours, and `max_cond_size` bounds both searches.
+    their neighbours; `max_dsep_size` bounds that second search.
 
     The data must not be selected by a consequence of the variables, as when
     only the patients admitted to a hospital are recorded.
@@ -341,6 +345,7 @@ class FCI(_ConstraintEstimator):
         alpha: float = 0.05,
         test: TestName = "fisherz",
         max_cond_size: int | None = None,
+        max_dsep_size: int | None = 3,
         n_jobs: int = 1,
         degree: int = 3,
         missing: Missing = "error",
@@ -349,6 +354,7 @@ class FCI(_ConstraintEstimator):
         self.alpha = alpha
         self.test = test
         self.max_cond_size = max_cond_size
+        self.max_dsep_size = max_dsep_size
         self.n_jobs = n_jobs
         self.degree = degree
         self.missing = missing
@@ -392,7 +398,7 @@ class FCI(_ConstraintEstimator):
         _check(self.alpha, self.test, self.max_cond_size, self.n_jobs, self.degree, self.missing)
         data = _encode(self.test, X, self.missing)
         test = make_ci_test(self.test, data, self.n_jobs, self.degree)
-        result = fci(test, self.alpha, self.max_cond_size, self.knowledge)
+        result = fci(test, self.alpha, self.max_cond_size, self.knowledge, self.max_dsep_size)
         self.pag_ = result.pag
         self.sepsets_ = _named_sepsets(result, data.names)
         self.n_tests_ = result.n_tests

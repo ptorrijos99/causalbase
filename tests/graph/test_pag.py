@@ -15,6 +15,7 @@ from _mags import (
     pag_of,
     random_latent,
 )
+from _r import rscript, run_r
 from causalbase.graph import DAG, PAG, dag_to_pag
 from causalbase.graph._pag_kernels import orient, possible_sets
 
@@ -149,3 +150,37 @@ def test_possible_separating_sets():
             more += len(got - exact)
             beyond += len(exact - set(np.flatnonzero(marks[x]).tolist()))
     assert beyond > 100 and more < 0.1 * beyond
+
+
+R_CODE = """
+suppressPackageStartupMessages(library(pcalg))
+# Independence as a partial correlation of zero in a linear model with these arcs.
+exact <- function(x, y, S, suffStat) as.numeric(abs(pcorOrder(x, y, S, suffStat$C)) < 1e-9)
+out <- lapply(payload, function(one) {
+  B <- matrix(unlist(one$weights), nrow = one$n, byrow = TRUE)
+  dimnames(B) <- list(as.character(1:one$n), as.character(1:one$n))
+  A <- solve(diag(one$n) - B)
+  L <- unlist(one$latent)
+  C <- cov2cor(t(A) %*% A)
+  pag <- dag2pag(list(C = C), exact, as((B != 0) + 0, "graphNEL"), L, alpha = 0.5)
+  matrix(as.integer(pag@amat), nrow = one$n - length(L))
+})
+cat(jsonlite::toJSON(out))
+"""
+RSCRIPT = rscript("pcalg")
+
+
+@pytest.mark.skipif(RSCRIPT is None, reason="needs R with the pcalg and jsonlite packages")
+def test_agrees_with_pcalg(tmp_path):
+    rng = np.random.default_rng(0)
+    cases, found = [], []
+    for case in range(40):
+        n = 7 + case % 4
+        arcs = np.triu(rng.random((n, n)) < 0.35, 1)
+        latent = sorted(rng.choice(n, 2, replace=False).tolist())
+        weights = arcs * rng.uniform(0.3, 1.0, (n, n)) * rng.choice([-1, 1], (n, n))
+        cases.append({"n": n, "weights": weights.tolist(), "latent": [v + 1 for v in latent]})
+        dag = DAG.from_edges(n, [(int(u), int(v)) for u, v in np.argwhere(arcs)])
+        found.append(dag_to_pag(dag, latent).marks.tolist())
+    theirs = run_r(RSCRIPT, R_CODE, cases, tmp_path)
+    assert [i for i in range(40) if found[i] != theirs[i]] == []

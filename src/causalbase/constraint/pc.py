@@ -128,14 +128,12 @@ class CDNODResult(PCResult):
 def _check_args(alpha: object, max_cond_size: object) -> None:
     if isinstance(alpha, bool) or not isinstance(alpha, Real) or not 0.0 < float(alpha) < 1.0:
         raise ValueError(f"alpha must be a number in (0, 1), got {alpha!r}")
-    if max_cond_size is not None and (
-        isinstance(max_cond_size, bool)
-        or not isinstance(max_cond_size, Integral)
-        or max_cond_size < 0
-    ):
-        raise ValueError(
-            f"max_cond_size must be a non-negative integer or None, got {max_cond_size!r}"
-        )
+    _check_size("max_cond_size", max_cond_size)
+
+
+def _check_size(name: str, size: object) -> None:
+    if size is not None and (isinstance(size, bool) or not isinstance(size, Integral) or size < 0):
+        raise ValueError(f"{name} must be a non-negative integer or None, got {size!r}")
 
 
 def _test_level(
