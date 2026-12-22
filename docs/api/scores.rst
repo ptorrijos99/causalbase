@@ -24,6 +24,7 @@ Score classes
    scores.BICScore
    scores.GaussianBICScore
    scores.BGeScore
+   scores.MixedBICScore
 
 Functions
 =========

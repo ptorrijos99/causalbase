@@ -7,7 +7,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24594415.svg)](https://doi.org/10.5281/zenodo.24594415)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/ptorrijos99/causalbase/blob/main/LICENSE)
 
-causalbase learns the structure of Bayesian networks from data: which variables cause which, from a table of observations. It has the classic searches and recent ones (GES, XGES, searches over variable orders, FLOP, hill climbing, exact search, RCD), compiled with Numba so that they run on networks of a thousand variables, behind one scikit-learn interface, with the benchmark networks and the metrics to check what they learn, and figures to see it.
+causalbase learns the structure of Bayesian networks from data: which variables cause which, from a table of observations. It has the classic searches and recent ones (GES, XGES, searches over variable orders, FLOP, hill climbing, exact search, RCD, PC, CD-NOD, FCI), compiled with Numba so that they run on networks of a thousand variables, behind one scikit-learn interface, with the benchmark networks and the metrics to check what they learn, and figures to see it.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ptorrijos99/causalbase/main/docs/_static/readme_graph.png" alt="The insurance network learned by OrderSearch, with each edge coloured as correct, in the wrong direction, extra or missing against the true network" width="760">
@@ -38,7 +38,7 @@ model.adjacency_  # the learned equivalence class, with the variable names
 plot_graph(model, truth=bundle.truth)  # each edge coloured against the true network
 ```
 
-Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, and PC and CD-NOD on data from several regions.
+Every distinct value of a column is a level, so a numeric column is read as categories, with a warning if it looks continuous; continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`. With `missing="em"` the table may have missing values. The [examples](https://ptorrijos99.github.io/causalbase/auto_examples/index.html) go further: comparing the searches, the exact optimum, non-Gaussian data, background knowledge, the choice of score, PC and CD-NOD on data from several regions, and a survey with mixed columns, gaps and an unobserved cause.
 
 ## The estimators
 
@@ -53,8 +53,9 @@ Every distinct value of a column is a level, so a numeric column is read as cate
 | `RCD` | A DAG and its coefficients | The causal order of a linear model with non-Gaussian noise, from higher-order cumulants; HC-LiNGAM and HC (Chen et al., 2025) are among its settings |
 | `PC` | The equivalence class | Conditional independence tests (Fisher's z, chi-square, G-test) remove edges, order-independent (PC-stable); colliders and Meek's rules orient the rest |
 | `CDNOD` | The equivalence class, and the variables whose mechanisms change | CD-NOD (Huang et al., 2020): PC over the variables and a domain or time index, never a child |
+| `FCI` | A partial ancestral graph (PAG) | FCI (Zhang, 2008): the same tests when some common causes may not be in the data; the graph tells causes from latent common causes |
 
-All but RCD, PC and CDNOD take the score by name, with the same parameters: `criterion="bdeu"` (the default), `"bds"` or `"bic"` on categorical data, and `"gaussian_bic"` or `"bge"` on continuous data. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces.
+All but RCD, PC, CDNOD and FCI take the score by name, with the same parameters: `criterion="bdeu"` (the default), `"bds"` or `"bic"` on categorical data, `"gaussian_bic"` or `"bge"` on continuous data, and `"mixed_bic"` on both together. BDeu comes with two structure priors, a Bernoulli prior on each possible parent and Tetrad 7.6.5's, whose scores it reproduces.
 
 Every estimator follows scikit-learn's conventions (hyperparameters in the constructor, `fit` to learn, results ending in an underscore) without depending on it, so `clone`, `GridSearchCV` and pipelines work, and `score(X)` is the log likelihood of held-out rows. Behind each one there is a function that takes a score object and returns a `SearchResult`, for those who want to choose the starting point, the limits or the score themselves:
 
@@ -90,7 +91,7 @@ Besides the five bundled networks, `fetch_network` downloads from Zenodo 100 sam
 
 ## Speed
 
-The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
+The searches run in compiled code from end to end. On one thread of a server processor of 2012, GES learns `andes` (223 variables, 5000 rows) in 0.3 s and `munin` (1041 variables) in 10 s, and XGES, which recovers better networks, takes 2 and 55 s. On `alarm`, GES takes less than a tenth of a second and causal-learn's 110 s; on Gaussian data with 200 variables, XGES takes 1.7 s and pcalg's GES 6.6 s. PC and CD-NOD run each level of their search in compiled code, over threads if asked: on one thread they are 20 to 60 times faster than causal-learn's with the chi-square test and 150 to 400 times faster with Fisher's z. FCI learns from 50 variables in a tenth of a second, against 4 s for causal-learn's and 104 s for pcalg's. With a tenth of the values of `alarm` missing, XGES learns a network about as close to the true one as from the whole table (an SHD of 3.1 against 2.5). The [benchmarks](https://ptorrijos99.github.io/causalbase/benchmarks.html) have the full tables, with how close each network is to the true one, for every estimator and against other libraries.
 
 ## Documentation
 
@@ -131,19 +132,23 @@ The DOI always resolves to the latest version; every release also has its own DO
 
 ## References
 
+- Andrews, B., Ramsey, J., & Cooper, G. F. (2019). Learning high-dimensional directed acyclic graphs with mixed data-types. *PMLR* 104, 4-21.
 - Bartlett, M., & Cussens, J. (2017). Integer linear programming for the Bayesian network structure learning problem. *Artificial Intelligence*, 244, 258-271.
 - Chen, W., et al. (2025). Higher order cumulants-based method for direct and efficient causal discovery. *IEEE Transactions on Neural Networks and Learning Systems*.
 - Chickering, D. M. (1995). A transformational characterization of equivalent Bayesian network structures. *UAI '95*, 87-98.
 - Chickering, D. M. (2002). Optimal structure identification with greedy search. *Journal of Machine Learning Research*, 3, 507-554.
 - Cussens, J. (2011). Bayesian network learning with cutting planes. *UAI '11*.
+- Friedman, N. (1997). Learning belief networks in the presence of missing values and hidden variables. *ICML '97*, 125-133.
 - Nazaret, A., & Blei, D. (2024). Extremely greedy equivalence search. *UAI 2024*, PMLR 244, 2716-2745.
 - Puerta, J. M., Aledo, J. A., Gámez, J. A., & Laborda, J. D. (2021). Efficient and accurate structural fusion of Bayesian networks. *Information Fusion*, 66, 155-169.
+- Ramsey, J., Andrews, B., & Spirtes, P. (2025). Scalable causal discovery from recursive nonlinear data via truncated basis function scores and tests. *arXiv:2510.04276*.
 - Ramsey, J., Glymour, M., Sanchez-Romero, R., & Glymour, C. (2017). A million variables and more: the Fast Greedy Equivalence Search algorithm for learning high-dimensional graphical causal models. *International Journal of Data Science and Analytics*, 3(2), 121-129.
 - Scutari, M. (2016). An empirical-Bayes score for discrete Bayesian networks. *Proceedings of the Eighth International Conference on Probabilistic Graphical Models*, PMLR 52, 438-448.
 - Silander, T., & Myllymäki, P. (2006). A simple approach for finding the globally optimal Bayesian network structure. *UAI '06*.
 - Sugiyama, K., Tagawa, S., & Toda, M. (1981). Methods for visual understanding of hierarchical system structures. *IEEE Transactions on Systems, Man, and Cybernetics*, 11(2), 109-125.
 - Torrijos, P., Stella, F., Gámez, J. A., & Puerta, J. M. (2026). Federated causal discovery via regression-directed cumulants. *Probabilistic Graphical Models (PGM 2026)*.
 - Wienöbst, M., Henckel, L., & Weichwald, S. (2026). Embracing discrete search: A reasonable approach to causal structure learning. *ICLR 2026*.
+- Zhang, J. (2008). On the completeness of orientation rules for causal discovery in the presence of latent confounders and selection bias. *Artificial Intelligence*, 172(16-17), 1873-1896.
 - Zou, H. (2006). The adaptive lasso and its oracle properties. *Journal of the American Statistical Association*, 101(476), 1418-1429.
 
 ## License

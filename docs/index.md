@@ -2,19 +2,22 @@
 
 [Source](https://github.com/ptorrijos99/causalbase) | [Issues](https://github.com/ptorrijos99/causalbase/issues) | [Changelog](https://github.com/ptorrijos99/causalbase/blob/main/CHANGELOG.md) | [Citing](citing.md)
 
-causalbase learns the structure of Bayesian networks from data. It has nine estimators, all following scikit-learn's conventions:
+causalbase learns the structure of Bayesian networks from data. It has ten estimators, all following scikit-learn's conventions:
 
 | Estimator | Data | Returns |
 |---|---|---|
-| {class}`~causalbase.search.GES` | Discrete (BDeu, BDs, BIC) or continuous (Gaussian BIC, BGe) | The equivalence class, by greedy equivalence search |
+| {class}`~causalbase.search.GES` | Discrete (BDeu, BDs, BIC), continuous (Gaussian BIC, BGe) or both (mixed BIC) | The equivalence class, by greedy equivalence search |
 | {class}`~causalbase.search.XGES` | The same | The equivalence class, by a search that also deletes and reverses edges |
 | {class}`~causalbase.order.OrderSearch` | The same | A DAG, by iterated local search over variable orders |
 | {class}`~causalbase.order.FLOP` | The same | A DAG, by FLOP's search over orders |
 | {class}`~causalbase.search.HillClimbing` | The same | A DAG, by hill climbing or tabu search |
 | {class}`~causalbase.exact.ExactSearch` | The same | The DAG of highest score, or the best one under a parent limit |
 | {class}`~causalbase.lingam.RCD` | Continuous, linear with non-Gaussian noise | A causal order and its coefficients, from higher-order cumulants |
-| {class}`~causalbase.constraint.PC` | Continuous (Fisher's z) or discrete (chi-square, G-test) | The equivalence class, from conditional independence tests |
+| {class}`~causalbase.constraint.PC` | Continuous (Fisher's z), discrete (chi-square, G-test) or both (mixed test) | The equivalence class, from conditional independence tests |
 | {class}`~causalbase.constraint.CDNOD` | The same, plus a domain, site or time index | The graph and the variables whose mechanisms change with the index |
+| {class}`~causalbase.constraint.FCI` | The same as PC, with common causes that may not be in the data | A PAG, which tells causes from latent common causes |
+
+All but RCD learn from tables with missing values too, with `missing="em"`.
 
 ```python
 from causalbase import GES
@@ -62,7 +65,7 @@ Parameters, attributes and methods of every class and function.
 :link: auto_examples/index
 :link-type: doc
 
-Eight worked examples, each with its figures.
+Ten worked examples, each with its figures.
 :::
 ::::
 

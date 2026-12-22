@@ -16,8 +16,8 @@ whose names start with an underscore, and names a module does not list in its
       :link-type: doc
 
       ``GES``, ``XGES``, ``OrderSearch``, ``FLOP``, ``HillClimbing``,
-      ``ExactSearch``, ``RCD``, ``PC`` and ``CDNOD``: hyperparameters in the constructor, ``fit``
-      to learn.
+      ``ExactSearch``, ``RCD``, ``PC``, ``CDNOD`` and ``FCI``: hyperparameters in
+      the constructor, ``fit`` to learn.
 
    .. grid-item-card:: Search functions
       :link: api/searches
@@ -30,14 +30,14 @@ whose names start with an underscore, and names a module does not list in its
       :link: api/constraint
       :link-type: doc
 
-      ``pc`` and ``cdnod``, the functions behind ``PC`` and ``CDNOD``, and the
+      ``pc``, ``cdnod`` and ``fci``, the functions behind the estimators, and the
       conditional independence tests they take.
 
    .. grid-item-card:: Scores
       :link: api/scores
       :link-type: doc
 
-      BDeu, BDs, BIC, the Gaussian BIC and BGe, and the interface a new score
+      BDeu, BDs, BIC, the Gaussian BIC, BGe and the mixed BIC, and the interface a new score
       implements.
 
    .. grid-item-card:: Resampling
@@ -63,7 +63,7 @@ whose names start with an underscore, and names a module does not list in its
       :link: api/graphs
       :link-type: doc
 
-      DAGs and PDAGs, and the distances between a learned graph and the true
+      DAGs, PDAGs and PAGs, and the distances between a learned graph and the true
       one.
 
    .. grid-item-card:: Figures

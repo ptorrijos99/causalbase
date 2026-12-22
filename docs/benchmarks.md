@@ -167,6 +167,48 @@ Both libraries run the same tests and find the same skeleton in every case. They
 
 The cost of PC is the number of tests, and that follows the number of subsets of the neighbours of the densest variables more than the number of variables: CD-NOD on `link` runs 5.7 billion, nearly fifty times those of the chi-square search on the larger `munin`. `max_cond_size` bounds the levels, and the cost with them, at the price of the separations that need larger sets.
 
+## Mixed data, missing values and latent variables
+
+Averages over ten random problems, with the median time on one thread; a distance is the SHD to the true class, or to the true PAG, and in parentheses the same distance without directions, that is, the edges missing plus the extra ones. The data come from linear models unless it says otherwise.
+
+**Amounts and categories.** Networks of 20 variables and 30 edges in which each variable is an amount or a category of three levels with the same probability. In the curved ones, amounts act on others along a line, a sine or a parabola. bnlearn's mixed score and test model an amount by one regression per configuration of its categorical parents, and do not allow an arc from an amount to a category, which half of the arcs between the two kinds are here; so the number in parentheses is the fairer one for it. The last row is the usual way out, to cut each amount into four bins of equal frequency.
+
+| Method | Linear, 1000 rows | Linear, 5000 rows | Curved, 1000 rows | Curved, 5000 rows | Time, 5000 rows (s) |
+|---|---:|---:|---:|---:|---:|
+| `XGES`, `"mixed_bic"` | 2.7 (1.8) | 0.6 (0.6) | 4.0 (2.8) | 4.2 (3.0) | 0.15 |
+| `GES`, `"mixed_bic"` | 6.3 (3.5) | 3.4 (2.5) | 7.8 (4.5) | 9.6 (4.5) | 0.07 |
+| `PC`, `"mixed"`, `alpha=0.01` | 13.0 (3.7) | 5.4 (1.2) | 12.2 (1.3) | 9.4 (1.7) | 0.07 |
+| bnlearn 5.2.1, tabu, `bic-cg` | 20.6 (10.7) | 26.2 (13.3) | 21.8 (9.0) | 24.9 (12.4) | 0.26 |
+| bnlearn 5.2.1, PC, `mi-cg`, `alpha=0.01` | 24.0 (12.5) | 23.8 (14.3) | 24.9 (14.9) | 29.5 (17.4) | 1.5 |
+| Four bins, `XGES`, BDeu | 18.8 (9.3) | 10.9 (3.4) | 20.8 (10.1) | 12.6 (4.2) | 0.13 |
+
+**Missing values.** 3000 rows of `alarm` and 2000 of a Gaussian network of 20 variables and 30 edges, with a tenth or three tenths of the values removed at random. bnlearn's `structural.em` runs hill climbing with BDe and the Gaussian BIC, and imputes by likelihood weighting; what the same search learns from the whole table is next to it, since it starts from a worse place than `XGES`. causal-learn's test-wise deletion (`mvpc`) stops with an error in four of the ten Gaussian tables with three tenths missing, and its average is over the other six.
+
+| Method | `alarm`, 10 % | `alarm`, 30 % | Gaussian, 10 % | Gaussian, 30 % | Time, 30 % (s) |
+|---|---:|---:|---:|---:|---:|
+| `XGES`, whole table | 2.5 (2.1) | 2.5 (2.1) | 0.7 (0.1) | 0.1 (0.1) | |
+| `XGES`, `missing="em"` | 3.1 (3.0) | 14.3 (9.5) | 1.6 (0.6) | 0.1 (0.1) | 0.88 / 0.14 |
+| `XGES`, filled with the mode or the mean | 28.0 (19.5) | 42.6 (26.9) | 8.6 (6.6) | 26.7 (21.2) | |
+| `GES`, `missing="em"` | 5.5 (3.6) | 15.2 (10.1) | 6.8 (4.3) | 12.5 (8.7) | 0.50 / 0.06 |
+| `PC`, whole table | | | 9.8 (3.9) | 8.2 (3.8) | |
+| `PC`, `missing="em"` | | | 10.6 (4.2) | 7.9 (3.9) | 0.09 |
+| bnlearn 5.2.1, hill climbing, whole table | 33.0 (17.2) | 33.0 (17.2) | 16.4 (10.3) | 28.5 (16.9) | |
+| bnlearn 5.2.1, `structural.em` | 32.9 (17.3) | 41.0 (22.2) | 16.1 (9.8) | 43.8 (32.3) | 141 / 34 |
+| causal-learn 0.1.4.8, PC, `mvpc` | | | 12.7 | 8.8 | 2.1 |
+
+**Latent variables.** Linear Gaussian networks with 1.5 edges per variable and a tenth as many latent variables again, FCI with `alpha=0.01`. causal-learn runs with its defaults and pcalg with sets of up to three variables, as `FCI`; at its own default, without a limit, pcalg had not finished after ten minutes with 25 variables and 1000 rows. Each cell has the seconds and the SHD to the true PAG:
+
+| Variables | Rows | causalbase | causal-learn 0.1.4.8 | pcalg 2.7-12 |
+|---:|---:|---:|---:|---:|
+| 10 | 1000 | 0.003 (11.7) | 0.15 (12.4) | 0.18 (11.7) |
+| 10 | 10,000 | 0.007 (7.8) | 0.18 (8.1) | 0.20 (9.4) |
+| 25 | 1000 | 0.011 (24.5) | 0.96 (24.8) | 5.5 (27.6) |
+| 25 | 10,000 | 0.025 (24.1) | 1.8 (24.5) | 5.6 (25.3) |
+| 50 | 1000 | 0.10 (46.7) | 4.1 (48.5) | 104 (52.0) |
+| 50 | 10,000 | 0.08 (33.7) | | 50 (38.8) |
+
+The three find nearly the same edges and differ in some marks, because on a sample the tests contradict each other and each library settles the conflicts its own way. With tests that never err, `dag_to_pag` and pcalg's `dag2pag` agree on every mark, which the tests check.
+
 ## Against earlier versions
 
 GES and its scores were written inside fedcausal and went through three unreleased versions there before they moved here. The first was plain Python and the second compiled its counting, path checks and CPDAG completion. The same data and the same structure prior through both, on the same machine:

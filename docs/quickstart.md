@@ -14,7 +14,7 @@ model.adjacency_
 
 Every distinct value of a column is one level, so numbers are read as labels too. `fit` learns a CPDAG, the equivalence class of DAGs the data cannot tell apart. In `adjacency_`, `A[i, j] = 1` with `A[j, i] = 0` is a compelled edge `i -> j`, one every DAG of the class shares; both set is an edge whose direction the data does not decide. `cpdag_` is the same graph over column indices, and `dag_` is one DAG of the class.
 
-Continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, in this estimator and in every other score-based one.
+Continuous data takes `criterion="gaussian_bic"` or `criterion="bge"`, and a table with both amounts and categories `criterion="mixed_bic"`, in this estimator and in every other score-based one. With `missing="em"` the table may have missing values. [Bring your own data](bring-your-own-data.md) has the details.
 
 ## Measure it against a known network
 
@@ -85,7 +85,18 @@ model = CDNOD(test="fisherz").fit(X, c)  # c: the domain or time of each row
 model.changing_  # the variables whose mechanisms change with it
 ```
 
-`test` is `"fisherz"` for continuous data and `"chisq"` or `"gsq"` for categorical data, and `alpha` the significance level. `max_cond_size` caps the conditioning sets, which bounds the number of tests when some variable keeps many neighbours.
+`test` is `"fisherz"` for continuous data, `"chisq"` or `"gsq"` for categorical data and `"mixed"` for both together, and `alpha` the significance level. `max_cond_size` caps the conditioning sets, which bounds the number of tests when some variable keeps many neighbours.
+
+## When a common cause may be missing from the data
+
+All of the above take every common cause of two variables to be in the table. `FCI` does not. Its graph says of each edge whether one variable causes the other, a latent variable causes both, or the data cannot tell:
+
+```python
+from causalbase import FCI
+
+fci = FCI(test="chisq", alpha=0.01).fit(bundle.data)
+fci.pag_.edges()  # (0, "-->", 1), (1, "<->", 2), (2, "o->", 3)...
+```
 
 ## See which edges the data support
 

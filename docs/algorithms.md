@@ -2,15 +2,17 @@
 
 What each estimator does, what its options change, and how it is made fast. The measurements behind the defaults are in [Benchmarks](benchmarks.md).
 
-GES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score. PC and CD-NOD use no score either: they remove the edges that conditional independence tests reject, and return a CPDAG.
+GES and XGES search the space of Markov equivalence classes and return a CPDAG. OrderSearch, FLOP, HillClimbing and ExactSearch search over variable orders or over DAGs and return one DAG; `cpdag_` is then the class of that DAG. RCD learns a linear model from continuous data through its higher-order cumulants, without a score. PC and CD-NOD use no score either: they remove the edges that conditional independence tests reject, and return a CPDAG. FCI works like PC but allows for variables that are not in the data, and returns a PAG.
 
-The six score-based estimators share one interface. Each takes the parameters of its score first (`criterion`, `ess`, `expected_parents`, `prior`, `penalty_discount`, `alpha_w`), its own next and `n_jobs` last; learns with `fit(X, initial_graph=None)`; and keeps `dag_`, `cpdag_`, `score_`, `n_iter_`, `trace_` and `adjacency_`. Behind each there is a function of its subpackage that takes a score object and returns a `SearchResult`, with the network (`dag` and its class, `cpdag`), its `score`, `n_iter`, a `trace` of the best score over time and what else the search reports in `info`.
+The six score-based estimators share one interface. Each takes the parameters of its score first (`criterion`, `ess`, `expected_parents`, `prior`, `penalty_discount`, `alpha_w`, `degree`) and `missing`, its own next and `n_jobs` last; learns with `fit(X, initial_graph=None)`; and keeps `dag_`, `cpdag_`, `score_`, `n_iter_`, `trace_` and `adjacency_`. Behind each there is a function of its subpackage that takes a score object and returns a `SearchResult`, with the network (`dag` and its class, `cpdag`), its `score`, `n_iter`, a `trace` of the best score over time and what else the search reports in `info`.
 
 ## Scores and structure priors
 
 All the searches maximise a decomposable score, a sum of one term per node that depends on the node and its parents (a family). On categorical data the default is BDeu, the log marginal likelihood of the data under a Dirichlet prior of equivalent sample size `ess` spread uniformly over the cells of each family. `BICScore` is the penalised log likelihood. On continuous data, `GaussianBICScore` is the BIC of a linear Gaussian model, and `BGeScore` the Bayesian marginal likelihood of the same model under a normal-Wishart prior (Geiger and Heckerman, 1994, with the corrections of Kuipers, Moffa and Heckerman, 2014), the Gaussian counterpart of BDeu: Markov equivalent DAGs score the same. Both are computed from the covariance matrix.
 
-BDs (Scutari, 2016), `criterion="bds"` or `BDeuScore(sparse=True)`, spreads the equivalent sample size of BDeu over the parent configurations that appear in the data only, instead of over all of them; with every configuration observed it is BDeu. It is not score-equivalent, since two DAGs of one equivalence class can leave different configurations unobserved, so a step of GES or XGES may claim a gain that the class does not have. Their climbs, and the forced deletions of XGES, therefore stop if they come back to a graph they have left; the check is made only for scores whose `score_equivalent` attribute is false, which are BDs and, by default, any score written on `FamilyScore`. The searches over DAGs and over orders score DAGs directly and need no such check.
+On a table with both kinds of variable, `MixedBICScore` takes every variable as a block of columns and models all of them as one Gaussian. A category with `K` levels gives `K - 1` indicators, as in the degenerate Gaussian score of Andrews, Ramsey and Cooper ([2019](https://proceedings.mlr.press/v104/andrews19a.html)), and an amount gives its powers up to `degree`, as in the basis functions of Ramsey, Andrews and Spirtes ([2025](https://arxiv.org/abs/2510.04276)), so that parents act along curves and not only straight lines. The score of a node is the BIC of its block given those of its parents. It needs only the covariance of the columns, so it takes the time of a Gaussian score with that many variables, and Markov equivalent DAGs score the same. With `degree=1` and no categories it is `GaussianBICScore`. Being a Gaussian over indicators, it adds effects up on the scale of the probabilities; when a category changes the slope of an amount, or the effect on a category saturates, a large sample can show it as an extra edge.
+
+BDs (Scutari, 2016), `criterion="bds"` or `BDeuScore(sparse=True)`, spreads the equivalent sample size of BDeu over the parent configurations that appear in the data only, instead of over all of them; with every configuration observed it is BDeu. It is not score-equivalent, since two DAGs of one equivalence class can leave different configurations unobserved, so a step of GES or XGES may claim a gain that the class does not have. If a climb comes back to a graph it has left, it goes on without Reverses, and if that happens again with Inserts and then Deletes alone, which cannot repeat a graph; XGES keeps a forced deletion by the score of the network it leads to, not by the gains claimed on the way. The check is made only for scores whose `score_equivalent` attribute is false, which are BDs and, by default, any score written on `FamilyScore`. The searches over DAGs and over orders score DAGs directly and need no such check.
 
 | `criterion` | Score | Data | Parameters |
 |---|---|---|---|
@@ -19,6 +21,7 @@ BDs (Scutari, 2016), `criterion="bds"` or `BDeuScore(sparse=True)`, spreads the 
 | `"bic"` | `BICScore` | Categorical | `penalty_discount` |
 | `"gaussian_bic"` | `GaussianBICScore` | Continuous | `penalty_discount` |
 | `"bge"` | `BGeScore` | Continuous | `ess` as `alpha_mu`, the equivalent sample size of the prior on the mean; `alpha_w` |
+| `"mixed_bic"` | `MixedBICScore` | Both | `penalty_discount`; `degree`, the highest power of the amounts |
 
 BGe's `alpha_w` is the degrees of freedom of the Wishart prior on the precision matrix, `n_vars + 2` by default as in bnlearn. The prior mean is the vector of sample means and the prior scale `t I` with `t = alpha_mu (alpha_w - n_vars - 1) / (alpha_mu + 1)`, which does not rescale with the data, so standardised columns give every variable the same prior.
 
@@ -35,6 +38,16 @@ score.score_dag(dag)
 The score objects cache the families they compute, so one object should serve a whole search; they are not safe to share between threads.
 
 All the scores run on compiled kernels: the discrete ones share those that count, and the two Gaussian scores factor the parents' block of their matrix with a Cholesky decomposition that drops a parent the others already determine, so collinear data do not break them. A search reaches its score through two methods, `local_score` and `local_scores_add` (the families of a node with one parent more, in one batch), which every `FamilyScore` has, so a score of one's own works with every search too. `n_jobs`, in every score and estimator, is the number of threads of those kernels (-1 for every thread numba has), and no result depends on it.
+
+## Missing values
+
+A table with missing values is refused unless the estimator is told what to do with them. With `missing="em"`, every estimator but RCD learns from the values that are there. It takes them to be missing at random: whether a value is missing may depend on the values that are present in its row, but not on the missing one itself.
+
+* **Amounts, and amounts with categories.** The Gaussian scores, BGe, the mixed score, Fisher's z and the mixed test need the mean and the covariance of the columns and nothing else, so these are estimated by expectation maximisation (Little and Rubin, 2019) and the search then runs as on complete data. The rows with the same gaps share one step, and the sample size that enters the penalties and the tests is the average number of rows that a pair of variables shares.
+* **Categories, with a score.** Structural EM (Friedman, 1997) in its stochastic form: the gaps are filled with draws from the network learned last, the search learns from the filled table, and the two steps repeat until the class of the network stays, 20 times at most. The first draws come from the tree that explains the pairs of variables best (Chow and Liu, 1968). `score_` is then the score of the last filled table.
+* **Categories, with a test.** Each test leaves out the rows that lack one of its variables.
+
+On `alarm` with 5000 rows and a fifth of the values removed at random, the SHD of GES is 7 (11 with the whole table) and that of XGES 4, as with the whole table. Filling the gaps first with the mean or the most frequent level does much worse, as the [benchmarks](benchmarks.md#mixed-data-missing-values-and-latent-variables) show.
 
 ## Background knowledge
 
@@ -70,6 +83,7 @@ How each estimator applies it:
 * **HillClimbing** discards the moves that would break it.
 * **ExactSearch** scores only the parent sets allowed, so it returns the best of the networks that agree. Tiers make it faster, since most sets need not be scored.
 * **PC and CDNOD** never test a required pair, condition only on variables that may be parents of one of the two ends, and orient the known edges before the colliders. With a sample this means fewer tests, and it may keep edges that a test given a later variable would have removed.
+* **FCI** takes only the order in time: tiers, roots and leaves. An arrowhead goes at the later end of each edge, and no pair is tested given what comes after both. Required and forbidden edges are refused, since an edge of a PAG need not be an arc.
 * **RCD** takes as the next source only a variable whose known causes are already in the order, and estimates coefficients for the allowed arcs only; the required ones are not penalised.
 
 How much it helps depends on how much the data leave open. Below, the SHD between the learned class and the true one, without knowledge and with the variables split into four tiers of equal size that follow the true network, on one sample of 5000 rows each:
@@ -96,6 +110,8 @@ GES(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     max_parents=None,
     max_t_size=None,
     required=None,
@@ -108,12 +124,14 @@ GES(
 
 | Option | Default | What it does |
 |---|---|---|
-| `criterion` | `"bdeu"` | The score. `"bdeu"`, `"bds"` and `"bic"` take categorical data; `"gaussian_bic"` and `"bge"` take continuous data and score a linear Gaussian model from its covariance matrix. |
+| `criterion` | `"bdeu"` | The score. `"bdeu"`, `"bds"` and `"bic"` take categorical data; `"gaussian_bic"` and `"bge"` take continuous data and score a linear Gaussian model from its covariance matrix; `"mixed_bic"` takes both. |
 | `ess` | `1.0` | Equivalent sample size of the BDeu score, or of BGe's prior on the mean. Larger values favour denser graphs. |
 | `expected_parents` | `1.0` | Structure prior, added to any criterion: each of the `m = n_vars - 1` possible parents of a node is present with probability `expected_parents / m`, capped at one half. `None` is the uniform prior, the plain score. |
 | `prior` | `"bernoulli"` | Which structure prior. `"tetrad"`, for BDeu and BDs only, is Tetrad 7.6.5's, `k log p + (m - k) log(1 - p)` with `p = expected_parents / m` and `m = n_rows - 1`: the same Bernoulli prior with the number of rows in place of the number of variables, so `score_` is Tetrad's value. GES searches it through the Bernoulli BDeu with that `p`, which ranks the families of a node the same way. |
-| `penalty_discount` | `1.0` | Multiplier of the penalty of the two BIC scores, `log(n) / 2` per free parameter. |
+| `penalty_discount` | `1.0` | Multiplier of the penalty of the BIC scores, `log(n) / 2` per free parameter. |
 | `alpha_w` | `None` | Degrees of freedom of BGe's Wishart prior; `None` is `n_vars + 2`. |
+| `degree` | `3` | Highest power of the amounts in `"mixed_bic"`; 1 sees linear relations only. |
+| `missing` | `"error"` | Missing values are refused; `"em"` learns from the values that are there. See [Missing values](#missing-values). |
 | `max_parents` | `None` | Most parents an Insert may give a node. |
 | `max_t_size` | `None` | Largest set of neighbours an Insert orients into its head. `None` tries every set that can be valid, as Chickering defines the operator. |
 | `one_edge_faithfulness` | `False` | Join two variables only if the score finds them dependent on their own, as fGES does (Ramsey et al., 2017). |
@@ -128,7 +146,7 @@ GES(
 
 `fit(X, initial_graph=dag)` starts the search from a DAG, or from the class of a PDAG, instead of the empty graph; every estimator takes it, the order searches as the first order.
 
-**Model selection.** `score(X)` is the mean log likelihood per row of held-out data under the learned DAG, its parameters learned from the training rows: the Bayesian predictive likelihood with a BDeu prior of equivalent sample size `ess` on categorical data, which is the same for every DAG of the equivalence class, and the maximum-likelihood linear Gaussian model on continuous data. scikit-learn's parameter searches use it, so `GridSearchCV(GES(), {"expected_parents": [0.5, 1, 2]}).fit(frame)` picks the prior on held-out rows. `causalbase.scores.log_likelihood(dag, train, test)` is the same number for any DAG.
+**Model selection.** `score(X)` is the mean log likelihood per row of held-out data under the learned DAG, its parameters learned from the training rows: the Bayesian predictive likelihood with a BDeu prior of equivalent sample size `ess` on categorical data, which is the same for every DAG of the equivalence class, and the maximum-likelihood linear Gaussian model on continuous data (over the blocks of columns, on mixed data). scikit-learn's parameter searches use it, so `GridSearchCV(GES(), {"expected_parents": [0.5, 1, 2]}).fit(frame)` picks the prior on held-out rows. `causalbase.scores.log_likelihood(dag, train, test)` is the same number for any DAG.
 
 **Background knowledge.** `GES(knowledge=...)` takes a `Knowledge`, as every estimator does; see [Background knowledge](#background-knowledge). `required` and `forbidden` are a shorthand for its pairs without a direction. The functional form, `causalbase.search.ges(score, initial_graph=None, ...)`, also takes `candidates`, a set of ordered pairs to restrict the search to, and runs either phase alone.
 
@@ -151,6 +169,8 @@ XGES(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     max_parents=None,
     max_t_size=None,
     required=None,
@@ -180,6 +200,8 @@ OrderSearch(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     n_restarts=2,
     polish="xges",
     n_pair_candidates=0,
@@ -212,6 +234,8 @@ FLOP(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     init="ges",
     max_iter=None,
     time_limit=60.0,
@@ -235,6 +259,8 @@ HillClimbing(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     tabu_length=0,
     max_tabu_moves=0,
     n_restarts=0,
@@ -267,6 +293,8 @@ ExactSearch(
     prior="bernoulli",
     penalty_discount=1.0,
     alpha_w=None,
+    degree=3,
+    missing="error",
     max_parents=None,
     time_limit=None,
     n_jobs=1,
@@ -318,7 +346,15 @@ The moment sums of each chunk are taken about the chunk's own mean and moved exa
 `PC` is the constraint-based counterpart of GES (Spirtes, Glymour and Scheines, 2000). It starts from the complete graph and removes the edge between two variables as soon as a conditional independence test finds them independent given some set of their neighbours; the sets are tried by levels, all those of size 0, then of size 1, and so on while some variable has enough neighbours. The unshielded triples `x - y - z` (with `x` and `z` apart) whose middle node is not among the sets that separated the ends become colliders `x -> y <- z`, and Meek's rules orient what follows from them. Under faithfulness and with correct tests the result is the CPDAG of the true DAG, the same class GES returns.
 
 ```python
-PC(alpha=0.05, test="fisherz", max_cond_size=None, n_jobs=1, knowledge=None)
+PC(
+    alpha=0.05,
+    test="fisherz",
+    max_cond_size=None,
+    n_jobs=1,
+    degree=3,
+    missing="error",
+    knowledge=None,
+)
 ```
 
 | `test` | Test | Data |
@@ -326,12 +362,15 @@ PC(alpha=0.05, test="fisherz", max_cond_size=None, n_jobs=1, knowledge=None)
 | `"fisherz"` (default) | `FisherZ`: Fisher's z of the partial correlation, against the standard normal | Continuous |
 | `"chisq"` | `ChiSquare`: Pearson's chi-square, summed over the configurations of the conditioning set | Discrete |
 | `"gsq"` | `GSquare`: the G-test (likelihood ratio), likewise | Discrete |
+| `"mixed"` | `MixedTest`: a likelihood ratio between blocks of columns, those of `MixedBICScore` | Both |
 
 `alpha` is the significance level: a pair is independent when the p-value exceeds it, so a smaller `alpha` removes fewer edges. `max_cond_size` caps the levels, which bounds the number of tests at the price of extra edges. The tests of a level grow with the binomial coefficient of a variable's neighbours, so a variable that the tests keep adjacent to many others makes PC slow whatever the implementation: on `pathfinder`, whose hub has 62 states and keeps some seventy neighbours, the fourth level alone takes 23 million tests, and `pigs` needs 27 million at the fifth.
 
 The skeleton is PC-stable (Colombo and Maathuis, 2014): the neighbours of each variable are read at the start of each level and the edges found independent are removed together at its end, so the skeleton does not depend on the order of the columns. At each level every subset is tested, from both ends of the edge, and the nodes of all the subsets that separated the pair are kept (`separating_nodes` of the result); a triple is a collider only when its middle node is in none of them. With a perfect test this is the usual rule, since a non-collider lies in every set that separates the ends of its triple and a collider in none. On a sample, two colliders can claim the same edge in opposite directions; the first one oriented keeps it, visiting the triples by middle node and then by ends. These are the choices of causal-learn's `pc` with its defaults (`stable=True`, `uc_rule=0`, `uc_priority=2`), so the two return the same graph on the same tests, which `tests/constraint/test_causallearn.py` checks on 60 problems. They differ only where causal-learn's graph has a directed cycle, which a sample can bring about in two ways: its check for cycles in Meek's rules keeps an incomplete set of ancestors and lets some through, and it does not check the colliders at all, though three of them can orient the sides of a square that a fourth would close. causalbase skips a collider or a rule that would close a cycle with the edges already directed, and so never returns one.
 
 Fisher's z drops a conditioning variable that the others determine, from the partial correlation and from the count `|S|` in `sqrt(n - |S| - 3)`, so collinear data do not break it, and returns a p-value of 1 when the sample is too small to say anything (`n - |S| - 3 <= 0`) or a variable is constant. The discrete tests count only the configurations of the conditioning set that occur in the data. Each contributes `(r - 1)(c - 1)` degrees of freedom, with `r` and `c` the levels of the two variables seen in it, since an empty row or column of its table has no expected count to compare with; when no freedom is left, the p-value is 1.
+
+The mixed test compares each variable with the powers, or the levels, of the other and keeps the smaller of the two p-values, doubled. It conditions on more powers than it tests, up to `2 * degree + 1`, because what a cubic leaves of a curved effect of the conditioning set passes for a dependence between the two variables when the sample is large.
 
 The tests are objects with a `pvalue(x, y, cond)` method, and `pc` takes any of them, as the score-based searches take any score:
 
@@ -365,6 +404,33 @@ model.augmented_cpdag_  # the same with C, its last node
 `c` is an array with one value per row, or the name or position of a column of `X`, which is then taken out of the variables. The test runs on C as on any other variable. With the discrete tests each value of C is a level. With Fisher's z C is read as a number, so the test sees changes that are linear in it, which is any change when there are two domains; with several domains whose changes do not follow their numbering, a discrete test, or one variable per domain, suits it better. `cdnod(test, context=-1)` is the function behind the estimator, on a test whose data hold C as a column.
 
 The paper's third step, which orients the edges between two changing variables by the independence of their changes, needs kernel embeddings of the changing mechanisms and is not implemented (nor is it in causal-learn); those edges are oriented by the rules above only. As with PC, `tests/constraint/test_causallearn.py` checks that causal-learn's `cdnod` returns the same graph on the same problems, and the d-separation oracle that CD-NOD returns the class of the augmented DAG with every edge at C directed out of it.
+
+## FCI
+
+PC, GES and the rest take every common cause of two variables to be in the data. When one is not, the two variables stay dependent whatever is held fixed, and those estimators draw an arc between them. FCI (Spirtes, Meek and Richardson, 1995; Zhang, 2008) learns a partial ancestral graph (PAG), whose edges tell these cases apart.
+
+| Edge | What it says |
+|---|---|
+| `a --> b` | `a` causes `b`, perhaps through other variables. |
+| `a <-> b` | Neither causes the other: a latent variable causes both. |
+| `a o-> b` | `b` does not cause `a`. Either `a` causes `b`, a latent variable causes both, or both things happen. |
+| `a o-o b` | They depend on each other whatever is held fixed, and the data do not tell why. |
+
+```python
+from causalbase import FCI
+
+model = FCI(alpha=0.01, test="fisherz").fit(frame)
+model.pag_.edges()  # [(0, 'o->', 1), (1, '<->', 2), ...]
+model.pag_.causes(1, 2)  # True, False, or None when the data do not tell
+```
+
+It takes the options of `PC`, tests and `missing` included, and `max_dsep_size`. The skeleton starts like PC's. Two variables that are not adjacent in the true graph may, with latent variables, be separated only by sets that go beyond their neighbours, so after orienting the colliders FCI tests each remaining edge again given the subsets of its possible separating set (Possible-D-SEP). Only the variables of the same biconnected component as the edge can be in it, which leaves out most of them on sparse graphs (Colombo et al., 2012). The marks then come from the colliders and from Zhang's rules R1 to R4 and R8 to R10, which with correct tests find every mark that the independences settle. Rules R5 to R7 serve only for selection bias, which is not allowed for: the data must not be selected by a consequence of the variables, as when only the patients admitted to a hospital are recorded.
+
+`dag_to_pag(dag, latent)` gives the PAG of a DAG some of whose nodes are not observed, which is what to compare with when the true graph is known. `shd`, `compare_edges` and `plot_graph` take PAGs, and `fci(test, alpha)` is the function behind the estimator; `DSeparation(dag, latent=[...])` is the oracle to try it with.
+
+The number of those subsets grows fast, so `max_dsep_size` bounds them, at 3 by default, and `None` tries them all. On linear Gaussian samples with 50 variables, a tenth as many latent ones and 10,000 rows, the SHD to the true PAG is 38.7 without the second search, 36.5 with sets of up to 3, and 37.1 with sets as large as the largest one that separated a pair in the first search, which takes thirty times longer. With tests that never err, a pair that only a larger set separates would keep its edge.
+
+Asking for less has a price: where every common cause is in the data, FCI leaves circles where PC draws arcs.
 
 ## Bootstrap
 

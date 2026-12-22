@@ -13,6 +13,7 @@ Datasets
 
    data.DiscreteDataset
    data.ContinuousDataset
+   data.MixedDataset
 
 .. autosummary::
    :toctree: generated/
@@ -22,6 +23,7 @@ Datasets
    data.as_discrete_sites
    data.as_continuous
    data.as_continuous_sites
+   data.as_mixed
 
 Benchmark networks
 ==================

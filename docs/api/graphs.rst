@@ -16,12 +16,14 @@ networkx.
 
    graph.DAG
    graph.PDAG
+   graph.PAG
 
 .. autosummary::
    :toctree: generated/
    :template: function.rst
 
    graph.dag_to_cpdag
+   graph.dag_to_pag
    graph.moralize
    graph.mcs_order
    graph.fill_in

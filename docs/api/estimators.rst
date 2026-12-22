@@ -7,8 +7,8 @@ to the constructor, :meth:`fit` learns, and the results end in an underscore.
 They share one interface: the score's parameters first (``criterion``
 names the score), ``n_jobs`` and ``knowledge`` last, ``fit(X, initial_graph=None)``, and the
 same results. Each runs a function listed under :doc:`searches`, which
-returns a :class:`~causalbase.search.SearchResult`. :class:`~causalbase.constraint.PC`
-and :class:`~causalbase.constraint.CDNOD` take a conditional independence test
+returns a :class:`~causalbase.search.SearchResult`. :class:`~causalbase.constraint.PC`,
+:class:`~causalbase.constraint.CDNOD` and :class:`~causalbase.constraint.FCI` take a conditional independence test
 by name instead (``test``) and a significance level (``alpha``); their functions
 are under :doc:`constraint`.
 
@@ -27,6 +27,7 @@ are under :doc:`constraint`.
    lingam.RCD
    constraint.PC
    constraint.CDNOD
+   constraint.FCI
 
 Background knowledge
 ====================
