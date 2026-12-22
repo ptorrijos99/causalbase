@@ -69,6 +69,8 @@ A matrix of booleans of the shape of the table, or a DataFrame with a column for
 
 The columns and rows are otherwise those of any other table: amounts, categories or both, with missing amounts or not. Missing categories, with structural EM, and Tetrad's prior are not available with interventions. `score(X, interventions=...)` leaves out how likely the values set are, and `Bootstrap.fit(X, interventions=...)` resamples each experiment on its own.
 
+GIES was published for interventions, and Chen and Markham ([2026](https://proceedings.mlr.press/v343/chen26a.html)) take FLOP to them with the same kind of score (I-FLOP). XGES was published for observations only: running it with this score and these classes is a combination of causalbase, not part of its paper. On simulated Gaussian networks it learns better networks than GIES (see the [benchmarks](benchmarks.md#data-from-interventions)), but no guarantee has been proved for it.
+
 If the experiments are known but not what they act on, [CD-NOD](#cdnod) finds the variables that change between them. For the size of an effect, give `total_effect` the rows in which nothing was set, or at most the cause.
 
 ## Background knowledge
