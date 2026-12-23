@@ -11,6 +11,8 @@ from causalbase.data._kind import MISSING_HINT, gaps_of, read_categories, read_m
 from causalbase.data.dataset import _as_frame
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy.typing as npt
 
     from causalbase.data.continuous import ContinuousDataset
@@ -27,7 +29,12 @@ Missing = Literal["error", "em"]
 
 MISSING: tuple[Missing, ...] = ("error", "em")
 
-_READERS: dict[str, Any] = {
+_READERS: dict[
+    str,
+    Callable[[Any], DiscreteDataset]
+    | Callable[[Any], ContinuousDataset]
+    | Callable[[Any], MixedDataset],
+] = {
     "categories": read_categories,
     "numbers": read_numbers,
     "mixed": read_mixed,
@@ -86,7 +93,9 @@ class Incomplete:
         return np.rint(seen.T @ seen).astype(np.int64)
 
 
-def read_incomplete(X: Any, kind: Kind) -> Any:
+def read_incomplete(
+    X: Any, kind: Kind
+) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
     """Read `X` as the dataset of its `kind`, or as an :class:`Incomplete` if values are missing.
 
     Rows without any value are left out. The levels of a category are those
@@ -121,7 +130,9 @@ def read_incomplete(X: Any, kind: Kind) -> Any:
     return Incomplete(_READERS[kind](filled), gaps)
 
 
-def read(X: Any, kind: Kind, missing: Missing) -> Any:
+def read(
+    X: Any, kind: Kind, missing: Missing
+) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
     """Read the table given to an estimator, refusing missing values unless told otherwise."""
     if isinstance(X, Incomplete):
         return X

@@ -57,7 +57,6 @@ def _encode(
     missing: Missing,
 ) -> DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete:
     kinds: dict[TestName, Kind] = {"mixed": "mixed", "fisherz": "numbers"}
-    data: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
     data = read(X, kinds.get(test, "categories"), missing)
     if data.n_rows == 0:
         raise ValueError("X has no rows")

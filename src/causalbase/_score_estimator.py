@@ -201,9 +201,7 @@ class ScoreEstimator(Estimator):
             kind = "mixed"
         elif self.criterion in CONTINUOUS_SCORES:
             kind = "numbers"
-        found: DiscreteDataset | ContinuousDataset | MixedDataset | Incomplete
-        found = read(X, kind, self.missing)
-        return found
+        return read(X, kind, self.missing)
 
     def _score(
         self,

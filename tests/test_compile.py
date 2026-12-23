@@ -69,9 +69,11 @@ FITS = textwrap.dedent(
 
 def _python(code: list[str], cache: object) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "NUMBA_CACHE_DIR": str(cache)}
-    return subprocess.run(
-        [sys.executable, *code], capture_output=True, text=True, env=env, timeout=900, check=True
+    done = subprocess.run(
+        [sys.executable, *code], capture_output=True, text=True, env=env, timeout=900
     )
+    assert done.returncode == 0, done.stderr[-3000:]
+    return done
 
 
 def test_after_the_command_nothing_is_left_to_compile(tmp_path) -> None:  # type: ignore[no-untyped-def]

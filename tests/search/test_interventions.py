@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from importlib.util import find_spec
 from typing import Any
 
 import numpy as np
@@ -25,8 +26,9 @@ SEARCHES: dict[str, Any] = {
     "flop": lambda s: flop(s, max_iter=5, random_state=0),
     "orders": lambda s: order_search(s, max_iter=5, random_state=0),
     "exact": exact_search,
-    "exact, few parents": lambda s: exact_search(s, max_parents=3),
 }
+if find_spec("pyscipopt"):  # an optional dependency
+    SEARCHES["exact, few parents"] = lambda s: exact_search(s, max_parents=3)
 
 
 def _members(graph: PDAG, targets: list[list[int]]) -> list[DAG]:
@@ -145,5 +147,5 @@ def test_the_greedy_searches_get_close_to_the_best_network(criterion: Any) -> No
             found = search(make_score(criterion, data, interventions=who)).score
             assert found <= best + 1e-6
             reached[name] += found > best - 1e-6
-    assert reached["exact, few parents"] >= 5
+    assert reached.get("exact, few parents", 6) >= 5
     assert min(reached["xges"], reached["orders"], reached["gies"]) >= 4

@@ -12,7 +12,6 @@ import causalbase as cb
 from _interventions import interventional
 from _r import rscript, run_r
 from causalbase.graph import DAG, PDAG, dag_to_cpdag
-from causalbase.plot import plot_graph
 from causalbase.scores import log_likelihood, make_score
 
 TARGETS = [[], [0], [2, 3], [4]]
@@ -48,6 +47,9 @@ def test_every_estimator_with_a_score_learns_from_them(
 
 
 def test_the_variables_go_by_name() -> None:
+    pytest.importorskip("matplotlib").use("agg")
+    from causalbase.plot import plot_graph
+
     data, who, dag = interventional(6, 0.35, TARGETS, 1500, 3)
     frame = pd.DataFrame(data.values, columns=list("abcdef"))
     named = [["abcdef"[v] for v in t] or None for t in who]
