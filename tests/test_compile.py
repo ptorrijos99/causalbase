@@ -47,7 +47,7 @@ FITS = textwrap.dedent(
             for n_jobs in (1, 2):
                 cb.PC(test=test, n_jobs=n_jobs, knowledge=knowledge).fit(data)
         cb.RCD(knowledge=knowledge).fit(x)
-    gaps, labels = pd.DataFrame(x), asia.data.to_pandas()
+    gaps, labels = pd.DataFrame(x.copy()), asia.data.to_pandas()
     gaps.iloc[::7, 1], labels.iloc[::7, 1] = np.nan, None
     for data, missing in ((x, "error"), (gaps, "em")):
         for cls, options in (
