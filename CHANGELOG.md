@@ -2,7 +2,7 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
-## Unreleased
+## 0.4.0 (2026-12-23)
 
 Constraint-based causal discovery (conditional independence tests, PC, CD-NOD and FCI, which allows for latent variables), tables with both amounts and categories and with missing values, data from interventions, causal effects in a known or learned graph, figures of the learned networks, the fusion similarity between two DAGs, edge frequencies by resampling, background knowledge with directions and tiers in every estimator, and much faster searches.
 

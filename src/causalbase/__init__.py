@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from causalbase.resampling import Bootstrap
     from causalbase.search import GES, GIES, XGES, HillClimbing
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "CDNOD",
