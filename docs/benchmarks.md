@@ -1,6 +1,6 @@
 # Benchmarks
 
-The networks are those of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/), with 5000 rows sampled from each. The score-based searches ran on one thread of an Intel Xeon E5-2650 at 2 GHz, a server processor of 2012, so a recent laptop should be faster; the versions before 0.3.0 were timed on a laptop. Structures and scores are exact, and timings vary from run to run.
+The networks are those of the [Bayesian Network Repository](https://www.bnlearn.com/bnrepository/), with 5000 rows sampled from each. Except where noted, the score-based searches ran on one thread of an Intel Xeon E5-2650 at 2 GHz, a server processor of 2012, so a recent laptop should be faster; the versions before 0.3.0 were timed on a laptop. Structures and scores are exact, and timings vary from run to run.
 
 ## Every estimator on the bundled networks
 
@@ -63,26 +63,26 @@ Runtime follows how dense a network is and how many values its variables take mo
 
 ## GES, XGES-0 and XGES
 
-The same data, the mean over three samples of each network (one from `diabetes` on), with the SHD between the learned and the true DAG:
+The mean over ten samples of 5000 rows of each network, with the SHD between the learned and the true DAG and the seconds on one thread of an Intel Xeon Gold 5218 at 2.3 GHz:
 
 | Network | Variables | GES SHD | XGES-0 SHD | XGES SHD | GES (s) | XGES-0 (s) | XGES (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| child | 20 | 2.0 | 2.0 | 2.0 | 0.03 | 0.03 | 0.09 |
-| insurance | 27 | 21.7 | 21.7 | 12.0 | 0.04 | 0.05 | 0.28 |
-| water | 32 | 50.7 | 50.7 | 47.0 | 0.03 | 0.04 | 0.12 |
-| mildew | 35 | 22.7 | 22.7 | 22.7 | 0.08 | 0.08 | 0.15 |
-| alarm | 37 | 10.0 | 4.0 | 4.0 | 0.05 | 0.05 | 0.14 |
-| hailfinder | 56 | 55.3 | 55.3 | 58.3 | 0.09 | 0.10 | 0.29 |
-| hepar2 | 70 | 62.7 | 62.7 | 61.3 | 0.06 | 0.07 | 0.26 |
-| win95pts | 76 | 37.7 | 26.7 | 19.3 | 0.09 | 0.11 | 0.54 |
-| pathfinder | 109 | 201.0 | 201.7 | 244.3 | 0.28 | 0.31 | 3.64 |
-| andes | 223 | 59.7 | 59.7 | 61.0 | 0.31 | 0.34 | 2.02 |
-| diabetes | 413 | 309 | 309 | 275 | 9.43 | 9.39 | 26.3 |
-| pigs | 441 | 0 | 0 | 0 | 1.54 | 1.65 | 7.20 |
-| link | 724 | 679 | 692 | 486 | 3.60 | 3.75 | 41.2 |
-| munin | 1041 | 1222 | 1207 | 1042 | 9.74 | 9.83 | 54.9 |
+| child | 20 | 2.0 | 2.0 | 2.0 | 0.02 | 0.02 | 0.05 |
+| insurance | 27 | 22.4 | 21.3 | 11.4 | 0.02 | 0.03 | 0.17 |
+| water | 32 | 50.5 | 50.5 | 49.1 | 0.02 | 0.02 | 0.07 |
+| mildew | 35 | 22.3 | 22.3 | 22.3 | 0.06 | 0.06 | 0.12 |
+| alarm | 37 | 8.2 | 4.3 | 4.0 | 0.03 | 0.03 | 0.09 |
+| hailfinder | 56 | 55.2 | 55.2 | 58.9 | 0.09 | 0.09 | 0.26 |
+| hepar2 | 70 | 62.5 | 62.5 | 60.8 | 0.04 | 0.04 | 0.18 |
+| win95pts | 76 | 38.8 | 27.9 | 18.7 | 0.06 | 0.07 | 0.34 |
+| pathfinder | 109 | 203.4 | 204.1 | 243.5 | 0.30 | 0.32 | 2.50 |
+| andes | 223 | 57.8 | 57.8 | 58.4 | 0.30 | 0.32 | 1.58 |
+| diabetes | 413 | 314.2 | 313.8 | 272.6 | 6.91 | 6.99 | 17.6 |
+| pigs | 441 | 0.0 | 0.0 | 0.0 | 2.14 | 2.19 | 8.90 |
+| link | 724 | 682.1 | 706.0 | 440.1 | 4.60 | 4.66 | 38.4 |
+| munin | 1041 | 1208.5 | 1192.3 | 1016.7 | 12.3 | 12.2 | 59.1 |
 
-XGES-0 moves clearly closer to the truth on `alarm` and `win95pts`, and stays within a few edges of GES on most of the others, for at most a third more time. XGES takes from 2 to 13 times as long as GES. It gains most on `insurance`, `win95pts`, `diabetes`, `link` and `munin`. On `pathfinder` it reaches a higher score with a structure further from the true one, whose near-deterministic tables the BDeu score rewards with extra parents.
+XGES-0 moves clearly closer to the truth on `alarm` and `win95pts`, and stays within a few edges of GES on most of the others, though `link` is an exception, for at most a fifth more time. XGES takes from 2 to 8 times as long as GES. It gains most on `insurance`, `win95pts`, `diabetes`, `link` and `munin`. On `pathfinder` it reaches a higher score with a structure further from the true one, whose near-deterministic tables the BDeu score rewards with extra parents.
 
 On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erdős–Rényi DAGs with `rho` edges per variable on average, weights L1-normalised per child, BIC with a penalty of 2, 10,000 rows, five graphs per row), GES adds far more edges than the true graph has and does not remove them. XGES, FLOP and `OrderSearch` recover the true class with 50 variables but for a few edges; on the densest graphs of 25 variables FLOP and `OrderSearch`, here with `max_iter=20`, get closer than XGES. The SHD is between CPDAGs:
 
@@ -97,7 +97,7 @@ On linear Gaussian data from random graphs (the setting of Nazaret and Blei: Erd
 
 ## The default structure prior
 
-Every score has a structure prior by default, `expected_parents=1.0`. These tables compare it with the plain score, `expected_parents=None`, by the mean SHD between the learned and the true CPDAG. First the discrete networks of up to 500 variables, with BDeu and ten samples of each (five of `pathfinder` and `andes`, three of `pigs`, one of `diabetes`):
+Every score has a structure prior by default, `expected_parents=1.0`. These tables compare it with the plain score, `expected_parents=None`, by the mean SHD between the learned and the true CPDAG. First the discrete networks, with BDeu and ten samples of each:
 
 | Network | Variables | GES, 500 rows | with the prior | XGES, 500 rows | with the prior | GES, 5000 rows | with the prior | XGES, 5000 rows | with the prior |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -109,22 +109,27 @@ Every score has a structure prior by default, `expected_parents=1.0`. These tabl
 | hailfinder | 56 | 69.8 | 65.7 | 70.5 | 65.7 | 57.0 | 55.2 | 60.7 | 58.9 |
 | hepar2 | 70 | 130.0 | 108.4 | 134.2 | 108.4 | 65.7 | 65.0 | 64.9 | 64.5 |
 | win95pts | 76 | 167.8 | 56.2 | 174.3 | 44.9 | 101.0 | 36.2 | 90.9 | 15.9 |
-| pathfinder | 109 | 418.6 | 250.0 | 450.2 | 253.8 | 307.2 | 242.2 | 322.0 | 277.0 |
-| andes | 223 | 290.2 | 126.0 | 326.6 | 121.0 | 110.4 | 57.0 | 113.0 | 58.2 |
-| diabetes | 413 | 624.0 | 553.0 | 596.0 | 532.0 | 329.0 | 308.0 | 219.0 | 274.0 |
-| pigs | 441 | 0.3 | 0.3 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| pathfinder | 109 | 422.0 | 252.9 | 454.2 | 256.9 | 306.5 | 243.3 | 314.3 | 275.8 |
+| andes | 223 | 293.4 | 128.8 | 326.2 | 124.9 | 109.4 | 55.6 | 111.7 | 56.2 |
+| diabetes | 413 | 611.2 | 538.2 | 604.2 | 537.4 | 332.5 | 311.8 | 214.1 | 271.2 |
+| pigs | 441 | 2.1 | 1.5 | 0.6 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| link | 724 |  | 819.4 |  | 718.0 |  | 661.6 |  | 397.3 |
+| munin | 1041 |  | 1345.6 |  | 1296.0 |  | 1211.1 |  | 1021.9 |
 
-And Gaussian data from random graphs, with BIC and 20 graphs per row, or 30 with one edge per variable:
+Without the prior no search had ended after an hour on `link` and `munin`, whose cells are empty. Their samples have variables that take a single value, 59 of the 724 of `link` and 326 of the 1041 of `munin` in the first one, and plain BDeu gives a small gain to having one of them as a parent, so the search keeps adding edges to them. Without those variables GES ends on that sample of `link` in 8 seconds. With the prior the gain does not pay for the edge.
+
+And Gaussian data from random graphs, with BIC and 30 graphs per row:
 
 | Variables | Edges per variable | GES, 1000 rows | with the prior | XGES, 1000 rows | with the prior | GES, 10,000 rows | with the prior | XGES, 10,000 rows | with the prior |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 50 | 1 | 22.3 | 3.3 | 19.2 | 0.4 | 8.0 | 2.2 | 7.4 | 0.6 |
-| 50 | 2 | 82.3 | 60.2 | 29.6 | 4.2 | 88.7 | 77.1 | 4.6 | 0.5 |
-| 50 | 3 | 285.1 | 229.1 | 95.7 | 65.1 | 336.6 | 313.4 | 26.3 | 48.2 |
+| 50 | 2 | 82.0 | 59.5 | 25.8 | 3.8 | 80.6 | 71.1 | 4.7 | 0.4 |
+| 50 | 3 | 271.8 | 217.7 | 80.8 | 69.1 | 324.2 | 302.8 | 41.0 | 39.9 |
 | 100 | 1 | 74.9 | 5.1 | 72.1 | 1.1 | 30.4 | 1.5 | 27.3 | 0.4 |
-| 100 | 2 | 137.7 | 72.3 | 55.6 | 5.5 | 119.0 | 91.2 | 25.1 | 0.8 |
+| 100 | 2 | 147.8 | 82.5 | 59.4 | 7.3 | 131.1 | 95.0 | 25.8 | 0.7 |
+| 100 | 3 | 547.0 | 380.1 | 161.0 | 25.4 | 820.9 | 687.0 | 201.1 | 137.8 |
 
-Without the prior the searches keep many edges that are not in the true network: on `win95pts` with 5000 rows XGES has 71 extra edges, and 2 with the prior. The price is some more missing edges, 12 instead of 10 there and 55 instead of 40 on `andes`. It does not always pay: XGES ends farther from the truth on `diabetes` with 5000 rows and on the graphs of 50 variables and three edges per variable with 10,000, and both searches do on `child` with 500 rows, and on `mildew` by a tenth of an edge. A larger `expected_parents` weakens the prior.
+Without the prior the searches keep many edges that are not in the true network: on `win95pts` with 5000 rows XGES has 71 extra edges, and 2 with the prior. The price is some more missing edges, 12 instead of 10 there and 53 instead of 39 on `andes`. It does not always pay: XGES ends farther from the truth on `diabetes` with 5000 rows, and both searches do on `child` with 500 rows and, by a tenth of an edge, on `mildew`. A larger `expected_parents` weakens the prior.
 
 ## The insertions of LGES
 
