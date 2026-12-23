@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from functools import partial
 from textwrap import dedent
 
@@ -13,6 +14,7 @@ import pytest
 from _problems import random_gaussian
 from causalbase import FLOP, GES, GIES, XGES, ExactSearch, HillClimbing, OrderSearch
 from causalbase._score_estimator import RESULT_ATTRIBUTES, SCORE_PARAMETERS
+from causalbase.data import DiscreteDataset
 from causalbase.datasets import load_asia
 from causalbase.exact import exact_search
 from causalbase.exceptions import NotFittedError
@@ -252,3 +254,40 @@ def test_bge_takes_its_degrees_of_freedom_from_every_estimator():
         assert model.score_ == pytest.approx(score.score_dag(model.dag_), rel=1e-12)
     with pytest.raises(ValueError, match="alpha_w"):
         GES("bge", alpha_w=5.0).fit(data)  # at most n_vars + 1
+
+
+def _with_constants():
+    """Two variables, and three that take one of their two states in every row."""
+    rng = np.random.default_rng(0)
+    values = np.zeros((500, 5), dtype=np.int32)
+    values[:, :2] = rng.integers(0, 2, (500, 2))
+    return DiscreteDataset(values, [2] * 5, list("xyabc"), [["0", "1"]] * 5)
+
+
+def test_plain_bdeu_warns_of_constant_variables_with_unseen_states():
+    data = _with_constants()
+    with pytest.warns(UserWarning, match="'a', 'b', 'c' take a single value"):
+        learned = GES(expected_parents=None).fit(data)
+    assert learned.dag_.num_edges > 0  # what it warns of: no variable here depends on another
+    with pytest.warns(UserWarning, match="'a' takes a single value"):
+        GES(expected_parents=None).fit(
+            DiscreteDataset(data.values[:, :3], [2] * 3, list("xya"), [["0", "1"]] * 3)
+        )
+
+
+@pytest.mark.parametrize(
+    ("params", "as_table"),
+    [
+        ({}, False),
+        ({"expected_parents": None, "criterion": "bds"}, False),
+        ({"expected_parents": None, "criterion": "bic"}, False),
+        ({"expected_parents": None}, True),
+    ],
+)
+def test_no_warning_of_constant_variables(params, as_table):
+    data = _with_constants()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        learned = GES(**params).fit(data.to_pandas() if as_table else data)
+    if as_table:
+        assert learned.dag_.num_edges == 0

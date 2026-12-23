@@ -116,7 +116,7 @@ Every score has a structure prior by default, `expected_parents=1.0`. These tabl
 | link | 724 |  | 819.4 |  | 718.0 |  | 661.6 |  | 397.3 |
 | munin | 1041 |  | 1345.6 |  | 1296.0 |  | 1211.1 |  | 1021.9 |
 
-Without the prior no search had ended after an hour on `link` and `munin`, whose cells are empty. Their samples have variables that take a single value, 59 of the 724 of `link` and 326 of the 1041 of `munin` in the first one, and plain BDeu gives a small gain to having one of them as a parent, so the search keeps adding edges to them. Without those variables GES ends on that sample of `link` in 8 seconds. With the prior the gain does not pay for the edge.
+Without the prior no search had ended after an hour on `link` and `munin`, whose cells are empty. The samples declare every state of each variable, and some variables take only one of theirs in all the rows, 59 of 724 in the first sample of `link` and 326 of 1041 in that of `munin`. Plain BDeu gains by joining those variables to each other, so the search fills the graph with their edges. Read as a table, with only the states that appear, the same 5000 rows take GES from 9 to 70 seconds without the prior, and its mean SHD is 1683 on `link` and 1498 on `munin`, against the 662 and 1211 of the table with it.
 
 And Gaussian data from random graphs, with BIC and 30 graphs per row:
 

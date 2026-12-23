@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from numbers import Integral
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -110,6 +111,24 @@ def initial_order(score: FamilyScore, init: Init, knowledge: Constraints | None)
     from causalbase.order.polished import ges_order
 
     return ges_order(score, init, knowledge)
+
+
+def warn_of_constants(data: DiscreteDataset) -> None:
+    """Warn if a variable takes one of its states only, which misleads BDeu without a prior."""
+    several = np.flatnonzero(data.cardinalities > 1)
+    names = [data.names[j] for j in several if np.all(data.values[:, j] == data.values[0, j])]
+    if not names:
+        return
+    shown = ", ".join(repr(name) for name in names[:5])
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    warnings.warn(
+        f"{shown}{more} {'takes' if len(names) == 1 else 'take'} a single value in these rows but "
+        "can take others. Without a structure prior BDeu may join such variables to many others, "
+        "and the search may take very long; leave expected_parents at 1.0, or fit "
+        "X.to_pandas(), which has only the values that appear",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 class ScoreEstimator(Estimator):
@@ -262,6 +281,12 @@ class ScoreEstimator(Estimator):
         data = self._encode(X)
         if data.n_rows == 0:
             raise ValueError("X has no rows")
+        if (
+            self.criterion == "bdeu"
+            and self.expected_parents is None
+            and isinstance(data, DiscreteDataset)
+        ):
+            warn_of_constants(data)
         start = None
         if initial_graph is not None:
             if initial_graph.num_nodes != data.n_vars:
