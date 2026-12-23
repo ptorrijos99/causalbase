@@ -80,6 +80,11 @@ def _smallest_by_enumeration(dags: list[DAG]) -> int:
     return best[(1 << n) - 1]
 
 
+def _packed(dags: list[DAG]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    parts = [kernels.masks(g.adjacency().view(np.uint8)) for g in dags]
+    return tuple(np.stack([p[k] for p in parts]) for k in range(3))  # type: ignore[return-value]
+
+
 def test_the_enumeration_agrees_with_every_permutation():
     rng = random.Random(12)
     dags = [_random_dag(5, 0.5, rng) for _ in range(2)]
@@ -183,12 +188,82 @@ SEPARABLE = [
 @pytest.mark.parametrize(("n", "arcs"), SEPARABLE)
 def test_search_keeps_a_variable_that_a_subset_separates_from_its_boundary(n, arcs):
     dags = [DAG.from_edges(n, g) for g in arcs]
-    packed = [kernels.masks(g.adjacency().view(np.uint8)) for g in dags]
-    pas, chs, ancs = (np.stack([p[k] for p in packed]) for k in range(3))
+    pas, chs, ancs = _packed(dags)
     edges = len({frozenset(e) for g in arcs for e in g})
-    fill, order = kernels.search(pas, chs, ancs, n * n, 10**7)
+    fill, order = kernels.search(pas, chs, ancs, n * n, 10**7, *kernels.patterns(pas, chs, 6))
     assert edges + fill == _smallest_by_enumeration(dags)
     assert fusion(dags, order.tolist()).num_edges == edges + fill
+
+
+def test_patterns_never_exceed_the_fill_in_of_any_way_to_place_what_is_left():
+    rng = random.Random(15)
+    positive = tight = 0
+    for _ in range(80):
+        n = rng.randint(5, 9)
+        dags = [_random_dag(n, rng.uniform(0.2, 0.4), rng) for _ in range(rng.randint(2, 3))]
+        pas, chs, ancs = _packed(dags)
+        near = [int(np.bitwise_or.reduce(pas[:, v] | chs[:, v])) for v in range(n)]
+        found = kernels.patterns(pas, chs, 5)
+        least = [0] * (1 << n)
+        for left in range(1, 1 << n):
+            costs = []
+            for y in (v for v in range(n) if left >> v & 1):
+                before = left & ~(1 << y)
+                parents = 0
+                for i in range(len(dags)):
+                    parents |= int(kernels.boundary(pas[i], chs[i], ancs[i], y, before))
+                costs.append(least[before] + (parents & ~near[y]).bit_count())
+            least[left] = min(costs)
+            assert kernels.pattern_bound(left, *found) <= least[left]
+        bound = int(kernels.pattern_bound((1 << n) - 1, *found))
+        positive += bound > 0
+        tight += bound == least[-1] > 0
+    assert positive >= 20 and tight >= 10
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_refining_returns_the_size_of_its_order_and_never_a_worse_one(wide):
+    rng = random.Random(16)
+    better = 0
+    for _ in range(30):
+        n = rng.randint(2, 30)
+        dags = [_random_dag(n, 3.0 / n, rng) for _ in range(rng.randint(1, 3))]
+        inputs = (
+            kernels.wide_masks(np.stack([g.adjacency().view(np.uint8) for g in dags]))
+            if wide
+            else _packed(dags)
+        )
+        refine = kernels.wide_refine if wide else kernels.refine
+        start = np.array([rng.sample(range(n), n)])
+        once_size, once = refine(*inputs, start, 0, 0)
+        size, order = refine(*inputs, start, 40, 0)
+        assert fusion(dags, start[0].tolist()).num_edges >= once_size >= size
+        assert fusion(dags, once.tolist()).num_edges == once_size
+        assert fusion(dags, order.tolist()).num_edges == size
+        better += size < once_size
+    assert better > 0
+
+
+def test_remembered_costs_are_those_of_the_variable_and_its_predecessors():
+    """With a single slot every cost asked for collides with the one before."""
+    rng = random.Random(17)
+    dags = [_random_dag(9, 0.3, rng) for _ in range(2)]
+    sets = _packed(dags)
+    wide = kernels.wide_masks(np.stack([g.adjacency().view(np.uint8) for g in dags]))
+    keys, vals = np.zeros(1, np.int64), np.full(1, -1, np.int64)
+    wide_keys, wide_vals = np.zeros((1, 1), np.int64), np.full(1, -1, np.int64)
+    work = np.zeros((4, 1), np.int64)
+    for _ in range(300):
+        prefix = rng.getrandbits(9)
+        base = np.zeros(2, np.int64)
+        for v in (v for v in range(9) if prefix >> v & 1):
+            base |= sets[2][:, v]
+        for y in (y for y in range(9) if not prefix >> y & 1):
+            cost = kernels._cost(*sets, y, prefix)
+            assert kernels._cached(*sets, y, prefix, base, keys, vals) == cost
+            words = np.array([prefix])
+            found = kernels._wide_cached(*wide, y, words, base[:, None], wide_keys, wide_vals, work)
+            assert found == cost
 
 
 def test_kernel_bit_helpers():
@@ -282,6 +357,21 @@ def test_without_exact_the_value_is_an_upper_bound_with_a_valid_order():
     assert unproven > 0  # nothing is proved beyond the bounds, even when the value is the best
 
 
+@pytest.mark.parametrize("bits", [62, 3])
+def test_without_exact_the_value_is_mostly_the_smallest(monkeypatch, bits):
+    monkeypatch.setattr(kernels, "MAX_BITS", bits)
+    cases = json.loads(FIXTURE.read_text())
+    reached = 0
+    for case in cases:
+        a = DAG.from_edges(case["n"], [tuple(e) for e in case["a"]])
+        b = DAG.from_edges(case["n"], [tuple(e) for e in case["b"]])
+        quick = fsim(a, b, exact=False)
+        assert quick.value >= case["fsim"], case["net"]
+        assert fsim(a, b, exact=False) == quick
+        reached += quick.value == case["fsim"]
+    assert reached >= 0.8 * len(cases)
+
+
 def test_parts_too_wide_for_bit_masks_give_the_same_fusion(monkeypatch, solver):
     rng = random.Random(11)
     pairs = []
@@ -330,18 +420,20 @@ def test_without_the_solver_the_result_is_an_interval_and_a_warning(monkeypatch,
 
 @pytest.mark.skipif(not FIXTURE.exists(), reason="fixture not generated")
 def test_when_the_time_runs_out_the_result_is_an_interval(solver):
-    cases = [c for c in json.loads(FIXTURE.read_text()) if c["largest_part"] > 20][:6]
-    assert len(cases) == 6
-    open_pairs = 0
+    cases = [c for c in json.loads(FIXTURE.read_text()) if c["largest_part"] > 20]
+    cases = sorted(cases, key=lambda c: -c["largest_part"])[:6]
+    open_pairs = raised = 0
     for case in cases:
         a = DAG.from_edges(case["n"], [tuple(e) for e in case["a"]])
         b = DAG.from_edges(case["n"], [tuple(e) for e in case["b"]])
-        result = fsim(a, b, time_limit=0.01)
+        result = fsim(a, b, search_budget=0, time_limit=0.01)
+        raised += result.lower > fsim(a, b, exact=False).lower
         assert result.lower <= case["fsim"] <= result.value, case["net"]
         size = fusion([a, b], result.order).num_edges
         assert 2 * size - a.num_edges - b.num_edges == result.value, case["net"]
         open_pairs += not result.optimal
     assert open_pairs > 0
+    assert raised >= 3  # by the patterns, before the solver proves anything
 
 
 def test_small_parts_are_settled_without_the_solver(monkeypatch):

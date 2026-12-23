@@ -38,7 +38,7 @@ from causalbase.metrics import fsim
 fsim(bundle.truth, model.dag_).value
 ```
 
-The value is exact, over every order of the variables. On pairs of sparse graphs of a few dozen variables it takes milliseconds; the pairs that a bounded search does not settle go to a constraint solver, which the `fusion` extra installs, and `fsim(..., exact=False)` gives a fast upper bound without it.
+The value is exact, over every order of the variables. On pairs of sparse graphs of a few dozen variables it takes milliseconds; the pairs that a bounded search does not settle go to a constraint solver, which the `fusion` extra installs, and `fsim(..., exact=False)` gives an upper bound without it, from a local search over orders that most often ends at the exact value.
 
 ## See it
 

@@ -14,8 +14,10 @@ the same independences.
 The size of a fusion depends on the order, and the order of the original
 definition is a heuristic one, so its value is an upper bound. Here the
 smallest fusion is found exactly: variables that can close the order are
-taken out, the rest is split into connected parts, and each part goes through
-a bounded search and then, when the search does not finish, through a
+taken out and the rest is split into connected parts. In each part an iterated
+local search over orders gives an upper bound and the fill-in that small sets
+of variables cannot avoid gives a lower one. When they differ the part goes
+through a bounded search and then, if the search does not finish, through a
 constraint model (it needs OR-Tools: ``pip install causalbase[fusion]``).
 
 References
@@ -32,12 +34,13 @@ import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import combinations
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from causalbase.graph.dag import DAG
 from causalbase.metrics import _fusion_kernels as kernels
+from causalbase.metrics._fusion_model import model_text
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -50,6 +53,11 @@ __all__ = [
     "minimal_imap",
     "smallest_fusion",
 ]
+
+_PATIENCE = 50  # rounds without improvement that end the local search over orders
+_PATTERN = 6  # variables of the small sets behind the lower bound
+_FIRST = 300  # sets a first search may branch on, before that bound is computed
+_NO_PATTERNS = (np.zeros((0, 1), np.int64), *(np.zeros(k, np.int64) for k in (0, 1, 0)))
 
 
 @dataclass(frozen=True)
@@ -191,83 +199,6 @@ def minimal_imap(dag: DAG, order: Sequence[int]) -> DAG:
     return fusion([dag], order)
 
 
-def _model(
-    adjs: npt.NDArray[np.uint8], skeleton: npt.NDArray[np.bool_], cp_model: Any
-) -> tuple[Any, Any, Any]:
-    """Build the constraint model of the smallest fusion of the DAGs `adjs`.
-
-    There is one Boolean per pair of variables for which goes first, made an
-    order by the transitivity clauses, and one per pair adjacent in no DAG for
-    whether the fusion joins it (the fill-in, which is minimised). For each
-    DAG and variable `y`, Booleans say which nodes are in the ancestral set
-    of `y` and its predecessors and which are joined to `y` by a path through
-    later nodes; implications in that one direction suffice to minimise.
-    """
-    m = adjs.shape[1]
-    model = cp_model.CpModel()
-    first = {p: model.new_bool_var("") for p in combinations(range(m), 2)}
-
-    def before(u: int, v: int) -> Any:
-        return first[u, v] if u < v else first[v, u].negated()
-
-    for i, j, k in combinations(range(m), 3):
-        model.add_bool_or([first[i, j].negated(), first[j, k].negated(), first[i, k]])
-        model.add_bool_or([first[i, j], first[j, k], first[i, k].negated()])
-    fill: dict[tuple[int, int], Any] = {}
-    for adj in adjs:
-        parents = [np.flatnonzero(adj[:, v]).tolist() for v in range(m)]
-        arcs = [(p, c) for c in range(m) for p in parents[c]]
-        for y in range(m):
-            fixed = {y}
-            stack = [y]
-            while stack:
-                for p in parents[stack.pop()]:
-                    if p not in fixed:
-                        fixed.add(p)
-                        stack.append(p)
-            inside = {v: model.new_bool_var("") for v in range(m) if v not in fixed}
-            for v, var in inside.items():
-                model.add_implication(before(v, y), var)
-            for p, c in arcs:
-                if c in inside and p in inside:
-                    model.add_implication(inside[c], inside[p])
-            # The moral graph: each edge holds while its child is in the ancestral set.
-            edges = []
-            near: list[set[int]] = [set() for _ in range(m)]
-            for c in range(m):
-                active = [inside[c].negated()] if c in inside else []
-                for p, q in [(p, c) for p in parents[c]] + list(combinations(parents[c], 2)):
-                    edges.append((p, q, active))
-                    near[p].add(q)
-                    near[q].add(p)
-            reachable = {y}
-            stack = [y]
-            while stack:
-                for u in near[stack.pop()]:
-                    if u not in reachable:
-                        reachable.add(u)
-                        stack.append(u)
-            reach: dict[int, Any] = {}
-            for u, v, active in edges:
-                if u not in reachable:
-                    continue
-                for s, t in ((u, v), (v, u)):
-                    if t == y:
-                        continue
-                    if s != y and s not in reach:
-                        reach[s] = model.new_bool_var("")
-                    if t not in reach:
-                        reach[t] = model.new_bool_var("")
-                    cond = active + ([] if s == y else [reach[s].negated()])
-                    model.add_bool_or([*cond, before(t, y), reach[t]])
-                    if not skeleton[t, y]:
-                        pair = (min(t, y), max(t, y))
-                        if pair not in fill:
-                            fill[pair] = model.new_bool_var("")
-                        model.add_bool_or([*cond, before(y, t), fill[pair]])
-    return model, first, list(fill.values())
-
-
 def _solve(
     adjs: npt.NDArray[np.uint8],
     skeleton: npt.NDArray[np.bool_],
@@ -294,14 +225,8 @@ def _solve(
         )
         return None
     m = adjs.shape[1]
-    model, first, fill = _model(adjs, skeleton, cp_model)
-    total = sum(fill)
-    model.minimize(total)
-    model.add(total <= upper - edges)
-    rank = np.empty(m, dtype=np.int64)
-    rank[order] = np.arange(m)
-    for (u, v), var in first.items():
-        model.add_hint(var, bool(rank[u] < rank[v]))
+    model = cp_model.CpModel()
+    model.proto.parse_text_format(model_text(adjs, skeleton, upper - edges, order))
     solver = cp_model.CpSolver()
     # One worker searching by unsatisfiable cores, with light presolve: the fastest for this model.
     solver.parameters.num_workers = 1
@@ -320,58 +245,66 @@ def _solve(
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return lower, order
     place = np.zeros(m, dtype=np.int64)
-    for (u, v), var in first.items():
-        place[v if solver.value(var) else u] += 1
+    values = solver.response_proto.solution
+    for k, (u, v) in enumerate(combinations(range(m), 2)):
+        place[v if values[k] else u] += 1
     return lower, np.argsort(place, kind="stable").astype(np.int64)
+
+
+def _budget(m: int, gap: int) -> int:
+    """Return how many sets the search may branch on in a part of `m` variables.
+
+    `gap` is the distance between its bounds. The search ends sooner than the
+    solver on small parts and when the bounds are close; otherwise it rarely ends.
+    """
+    if m <= 20:
+        return 300_000
+    return 100_000 if gap <= 3 else 3_000
 
 
 def _part(
     adjs: npt.NDArray[np.uint8], exact: bool, search_budget: int | None, time_limit: float | None
 ) -> tuple[int, int, npt.NDArray[np.int64]]:
     """Return the size, a lower bound and the order of a small fusion of connected DAGs."""
-    r, m = adjs.shape[0], adjs.shape[1]
+    m = adjs.shape[1]
     skeleton = (adjs | adjs.transpose(0, 2, 1)).any(axis=0)
     edges = int(skeleton.sum()) // 2
     narrow = m <= kernels.MAX_BITS
-    csr = kernels.lists(adjs)
     if narrow:
         packed = [kernels.masks(a) for a in adjs]
         pas, chs, ancs = (np.stack([p[k] for p in packed]) for k in range(3))
-
-    def size_of(order: npt.NDArray[np.int64]) -> int:
-        if narrow:
-            return int(kernels.fusion_cost(pas, chs, ancs, order))
-        return int(kernels.wide_fusion(*csr, order).sum())
-
-    best, order = -1, np.arange(m, dtype=np.int64)
-    for i in range(r):
-        start = kernels.topological(adjs[i])
-        local = (
-            kernels.insertion(pas, chs, ancs, start)
-            if narrow
-            else kernels.wide_insertion(*csr, start)
-        )
-        size = size_of(local)
-        if best < 0 or size < best:
-            best, order = size, local
-        if best == edges:
-            break
-    if best == edges or not exact:
-        return best, edges, order
-    if narrow:
-        # Up to 20 variables the search ends sooner than the solver; above, it rarely ends.
-        budget = (300_000 if m <= 20 else 3_000) if search_budget is None else search_budget
-        fill, found = kernels.search(pas, chs, ancs, best - edges, budget)
+        refine = kernels.refine
+    else:
+        pas, chs, ancs = kernels.wide_masks(adjs)
+        refine = kernels.wide_refine
+    size, order = refine(pas, chs, ancs, np.stack([kernels.topological(a) for a in adjs]), 0, edges)
+    lower = edges
+    if size > lower and exact and narrow:
+        # Most parts end here, before the bounds that the others need are worth their time.
+        budget = _FIRST if search_budget is None else min(_FIRST, search_budget)
+        fill, better = kernels.search(pas, chs, ancs, size - edges, budget, *_NO_PATTERNS)
         if fill >= 0:
-            return edges + int(fill), edges + int(fill), found if found.shape[0] else order
-    solved = _solve(adjs, skeleton, edges, best, order, time_limit)
+            return edges + int(fill), edges + int(fill), better if better.shape[0] else order
+        found = kernels.patterns(pas, chs, _PATTERN)
+        lower += int(kernels.pattern_bound((1 << m) - 1, *found))
+    if size > lower:
+        size, order = refine(pas, chs, ancs, order[None], _PATIENCE, lower)
+    size = int(size)
+    if size == lower or not exact:
+        return size, lower, order
+    if narrow:
+        budget = _budget(m, size - lower) if search_budget is None else search_budget
+        fill, better = kernels.search(pas, chs, ancs, size - edges, budget, *found)
+        if fill >= 0:
+            return edges + int(fill), edges + int(fill), better if better.shape[0] else order
+    solved = _solve(adjs, skeleton, edges, size, order, time_limit)
     if solved is None:
-        return best, edges, order
-    lower, found = solved
-    size = size_of(found)
-    if size < best:
-        best, order = size, found
-    return best, min(lower, best), order
+        return size, lower, order
+    bound, proposal = solved
+    reached, proposal = refine(pas, chs, ancs, proposal[None], 0, lower)
+    if reached < size:
+        size, order = int(reached), proposal
+    return size, min(max(lower, bound), size), order
 
 
 def smallest_fusion(
@@ -389,11 +322,13 @@ def smallest_fusion(
         DAGs over the same variables.
     exact : bool, default=True
         Whether to prove that no order gives fewer arcs. When ``False`` the
-        result comes from a local search over orders: an upper bound, fast.
+        result comes from an iterated local search over orders: an upper
+        bound, most often the exact value.
     search_budget : int, optional
         Number of sets of variables the search may branch on in each
         connected part before the part goes to the solver. The default is
-        300 000 for parts of up to 20 variables and 3 000 for the others;
+        300 000 for parts of up to 20 variables; for the others, 100 000
+        when the bounds are at most 3 arcs apart and 3 000 when they are not;
         ``0`` sends every part that its bounds do not settle to the solver.
     time_limit : float, optional
         Seconds the solver may spend on each part. The default is no limit.
@@ -472,11 +407,13 @@ def fsim(
         Second DAG, with the same `num_nodes` as `g1`.
     exact : bool, default=True
         Whether to prove that no order gives a smaller value. When ``False``
-        the value comes from a local search over orders: an upper bound, fast.
+        the value comes from an iterated local search over orders: an upper
+        bound, most often the exact value.
     search_budget : int, optional
         Number of sets of variables the search may branch on in each
         connected part before the part goes to the solver. The default is
-        300 000 for parts of up to 20 variables and 3 000 for the others.
+        300 000 for parts of up to 20 variables; for the others, 100 000
+        when the bounds are at most 3 arcs apart and 3 000 when they are not.
     time_limit : float, optional
         Seconds the solver may spend on each part. The default is no limit.
 

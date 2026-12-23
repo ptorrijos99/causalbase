@@ -73,12 +73,12 @@ dev = [
   "matplotlib>=3.7",
   "networkx>=3",
   # The solver of the fusion metrics, so that the tests that reach it run.
-  "ortools>=9.10",
+  "ortools>=9.15",
 ]
 # The ILP of causalbase.exact under a parent limit.
 exact = ["pyscipopt>=5"]
 # The solver behind the exact fusion metrics, for the pairs the search leaves open.
-fusion = ["ortools>=9.10"]
+fusion = ["ortools>=9.15"]
 # The figures of causalbase.plot.
 plot = ["matplotlib>=3.7"]
 docs = [
@@ -143,6 +143,7 @@ module = [
     "causalbase.*._kernels",
     "causalbase._numba",
     "causalbase.metrics._fusion_kernels",
+    "causalbase.metrics._fusion_model",
     "causalbase.order._flop_kernels",
     "causalbase.order._insertion_kernels",
     "causalbase.exact.dp",
