@@ -2,6 +2,16 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
+## 0.4.1 (2026-12-23)
+
+The fusion similarity is closer to its exact value when it is not asked to be exact, and takes less time when it is.
+
+### Changed
+
+- `fsim` and `smallest_fusion` with `exact=False` run an iterated local search over orders instead of a single one. On 1018 pairs of networks the value was above the best known one in 1.9% of them, instead of 16.9%, and by 0.13% on average, instead of 4.3%. It takes about four times as much processor time: milliseconds up to 55 variables, and about one second for 76 to 109.
+- With `exact=True`, the default, they prune the search with lower bounds and give the solver a smaller model. The values are the same wherever both versions prove them, with 18% less processor time on those pairs, and 87.6% of the pairs do not need the solver, instead of 82%.
+- The `fusion` extra needs OR-Tools 9.15 or later; it was 9.10.
+
 ## 0.4.0 (2026-12-23)
 
 Constraint-based causal discovery (conditional independence tests, PC, CD-NOD and FCI, which allows for latent variables), tables with both amounts and categories and with missing values, data from interventions, causal effects in a known or learned graph, figures of the learned networks, the fusion similarity between two DAGs, edge frequencies by resampling, background knowledge with directions and tiers in every estimator, and much faster searches.
