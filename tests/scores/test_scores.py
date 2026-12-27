@@ -128,6 +128,16 @@ def test_a_batch_of_extensions_equals_each_family_alone_bit_for_bit() -> None:
     np.testing.assert_allclose(together, alone, rtol=1e-10)
 
 
+def test_a_constant_parent_changes_nothing() -> None:
+    """A variable with one value in the data, counted by bitsets or, past them, by rows."""
+    data = _discrete(500, [7, 9, 5, 11, 1], seed=3)
+    for parents in [(), (0,), (0, 1), (0, 1, 2)]:
+        score = BDeuScore(data, expected_parents=None)
+        alone = score.local_score(3, parents)
+        assert score.local_score(3, {*parents, 4}) == alone
+        assert list(score.local_scores_with(3, frozenset(parents), [4])) == [alone]
+
+
 def test_reused_arrays_leave_nothing_behind() -> None:
     """One set of work arrays serves every family of a chunk, call after call: a family
     counted by bitsets must leave nothing behind for one too wide for the dense table,
@@ -155,7 +165,7 @@ def test_reused_arrays_leave_nothing_behind() -> None:
 @pytest.mark.parametrize("ess", [1.0, 0.0, -1.0], ids=["bdeu", "mle", "bds"])
 def test_rows_and_bitsets_count_the_same(n_rows, ess, room) -> None:
     rng = np.random.default_rng(n_rows)
-    cards = np.array([2, 3, 2, 4, 2, 9, 3], dtype=np.int64)
+    cards = np.array([2, 3, 2, 4, 2, 9, 3, 1], dtype=np.int64)  # the last one is constant
     values = np.column_stack([rng.integers(0, c, size=n_rows) for c in cards])
     values[:, 4] = values[:, 0]  # so that some configurations never occur
     values = np.asfortranarray(values.astype(np.int32))
@@ -164,7 +174,7 @@ def test_rows_and_bitsets_count_the_same(n_rows, ess, room) -> None:
     work = make_work(n_rows, cards, 2, room)
     for parents in ([], [1], [0, 4], [4, 2, 0], [5, 3, 1], [6, 2, 1, 0, 4]):
         family = np.array(parents, dtype=np.int64)
-        extra = np.array([x for x in range(7) if x != 3 and x not in parents], dtype=np.int64)
+        extra = np.array([x for x in range(8) if x != 3 and x not in parents], dtype=np.int64)
         node = 3 if 3 not in parents else 6
         extra = extra[extra != node]
         counts: dict[tuple[int, ...], np.ndarray] = {}

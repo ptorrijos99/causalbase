@@ -555,7 +555,8 @@ def _shared(
     if x_bits.shape[0] > 0 and not _reading_rows(n, x_bits.shape[1], cards, node, parents):
         at, n_cells, _ = _cells_by_bits(n, node, parents, x_bits, x_offsets, work)
         words = work.start[at, n_cells]
-    if words * (widest - 1) > limit:
+    # A variable of one value has no bitset to count, but its rows still have to be read.
+    if words * max(widest - 1, 1) > limit:
         rows = _rows_of(values, cards, node, parents, widest, work.table.shape[1])
     else:
         none = np.empty(0, np.int64)
@@ -581,7 +582,7 @@ def _extend(
     for k in range(extra.shape[0]):
         x = extra[k]
         cx = cards[x]
-        if shared.words * (cx - 1) <= limit:
+        if shared.words * max(cx - 1, 1) <= limit:
             some, configs = _count_bits(
                 n_cells, start, place, bits, source, size, x_bits[x_offsets[x] : x_offsets[x + 1]],
                 per_value, n_jk, n_j,

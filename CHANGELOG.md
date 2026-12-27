@@ -2,6 +2,12 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
+## Unreleased
+
+### Fixed
+
+- The scores of categorical data gave a family 0 when one of its parents had a single value in the data and the counting went by rows, as it does with several parents of many values. The searches then took that variable as a very good parent, and stopped at worse networks: on `barley`, whose `pesticid` never changes in 5000 rows, the BDeu of GES goes up by about 1100. Data without constant columns were not affected.
+
 ## 0.4.1 (2026-12-23)
 
 The fusion similarity is closer to its exact value when it is not asked to be exact, and takes less time when it is.
