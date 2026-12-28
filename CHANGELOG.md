@@ -2,7 +2,9 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
-## Unreleased
+## 0.4.2 (2026-12-28)
+
+Fixes the scores of categorical data when a variable has a single value in the rows.
 
 ### Fixed
 
