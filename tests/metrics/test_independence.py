@@ -13,7 +13,13 @@ import pytest
 
 from causalbase.graph import DAG
 from causalbase.metrics import _fusion_kernels as kernels
-from causalbase.metrics.independence import fsim, fusion, minimal_imap, smallest_fusion
+from causalbase.metrics.independence import (
+    fsim,
+    fusion,
+    fusion_order,
+    minimal_imap,
+    smallest_fusion,
+)
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "fusion" / "pairs.json"
 
@@ -80,6 +86,39 @@ def _smallest_by_enumeration(dags: list[DAG]) -> int:
     return best[(1 << n) - 1]
 
 
+def _heuristic_by_definition(dags: list[DAG]) -> list[int]:
+    """The order of `fusion_order`, computing every cost again at each step."""
+    left = list(range(dags[0].num_nodes))
+    parents = [{v: set(g.parents(v)) for v in left} for g in dags]
+    order: list[int] = []
+
+    def children(pa: dict[int, set[int]], x: int) -> list[int]:
+        return [v for v in left if x in pa[v]]
+
+    def cost(pa: dict[int, set[int]], x: int) -> int:
+        kids = children(pa, x)
+        to_kids = sum(len(pa[x] - pa[c]) for c in kids)
+        to_x = set().union(*(pa[c] for c in kids)) - pa[x] - set(kids) - {x}
+        return len(kids) + to_kids + len(to_x)
+
+    def ancestors(pa: dict[int, set[int]], v: int) -> set[int]:
+        return pa[v].union(*(ancestors(pa, p) for p in pa[v]))
+
+    while left:
+        x = min(left, key=lambda v: (sum(cost(pa, v) for pa in parents), v))
+        for pa in parents:
+            kids = children(pa, x)
+            while kids:
+                c = next(c for c in kids if not ancestors(pa, c) & set(kids))
+                kids.remove(c)
+                pa[c] = pa[x] = pa[c] - {x} | pa[x]
+                pa[x] = pa[x] | {c}
+            del pa[x]
+        left.remove(x)
+        order.insert(0, x)
+    return order
+
+
 def _packed(dags: list[DAG]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     parts = [kernels.masks(g.adjacency().view(np.uint8)) for g in dags]
     return tuple(np.stack([p[k] for p in parts]) for k in range(3))  # type: ignore[return-value]
@@ -122,6 +161,31 @@ def test_fusion_is_the_union_of_the_minimal_imaps():
     for g in dags:
         expected |= set(minimal_imap(g, order).edges())
     assert set(fusion(dags, order).edges()) == expected
+
+
+def test_fusion_order_places_last_the_variable_cheapest_to_make_a_sink():
+    # 2 is a sink of both; without it, making 0 or 1 a sink takes one reversal, and 0 goes last.
+    chain, fork = DAG.from_edges(3, [(0, 1), (1, 2)]), DAG.from_edges(3, [(1, 0), (1, 2)])
+    assert fusion_order([chain, fork]) == [1, 0, 2]
+    assert fusion_order([DAG(4)]) == [3, 2, 1, 0]  # ties go to the lowest index
+
+
+@pytest.mark.parametrize(
+    ("n", "count", "repeats"), [(4, 1, 100), (7, 3, 100), (20, 4, 20), (70, 3, 2)]
+)
+def test_fusion_order_is_the_one_of_its_definition(n, count, repeats):
+    rng = random.Random(n)
+    for _ in range(repeats):
+        dags = [_random_dag(n, min(0.8, rng.uniform(1.0, 5.0) / n), rng) for _ in range(count)]
+        before = [g.edges() for g in dags]
+        assert fusion_order(dags) == _heuristic_by_definition(dags)
+        assert [g.edges() for g in dags] == before
+
+
+def test_fusion_without_an_order_takes_the_heuristic_one():
+    rng = random.Random(5)
+    dags = [_random_dag(12, 0.25, rng) for _ in range(3)]
+    assert fusion(dags) == fusion(dags, fusion_order(dags))
 
 
 def test_kernel_boundary_agrees_with_the_minimal_imap():
@@ -454,6 +518,7 @@ def test_orders_must_be_permutations():
 
 
 def test_dags_without_variables_or_arcs():
+    assert fusion_order([DAG(0)]) == []
     assert smallest_fusion([DAG(0), DAG(0)]).size == 0
     result = fsim(DAG(5), DAG(5))
     assert (result.value, result.lower, sorted(result.order)) == (0, 0, [0, 1, 2, 3, 4])

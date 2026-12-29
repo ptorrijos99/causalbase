@@ -7,13 +7,15 @@ compatible with the order. The fusion similarity of two DAGs counts the
 adjacencies their fusion adds to each, so it is zero exactly when both state
 the same independences.
 
-* :func:`minimal_imap` and :func:`fusion` take the order.
+* :func:`minimal_imap` and :func:`fusion` take the order, and
+  :func:`fusion_order` finds a good one quickly, with the heuristic of the
+  original definition.
 * :func:`smallest_fusion` looks for the order whose fusion has the fewest
   arcs, and :func:`fsim` is the fusion similarity for that order.
 
-The size of a fusion depends on the order, and the order of the original
-definition is a heuristic one, so its value is an upper bound. Here the
-smallest fusion is found exactly: variables that can close the order are
+The size of a fusion depends on the order, so the similarity for the order of
+that heuristic is an upper bound. :func:`smallest_fusion` finds the smallest
+fusion exactly: variables that can close the order are
 taken out and the rest is split into connected parts. In each part an iterated
 local search over orders gives an upper bound and the fill-in that small sets
 of variables cannot avoid gives a lower one. When they differ the part goes
@@ -50,6 +52,7 @@ __all__ = [
     "FusionResult",
     "fsim",
     "fusion",
+    "fusion_order",
     "minimal_imap",
     "smallest_fusion",
 ]
@@ -132,15 +135,57 @@ def _order(order: Sequence[int], n: int) -> npt.NDArray[np.int64]:
     return out
 
 
-def fusion(dags: Sequence[DAG], order: Sequence[int]) -> DAG:
+def fusion_order(dags: Sequence[DAG]) -> list[int]:
+    """Return an order of the variables whose fusion adds few arcs to `dags`.
+
+    The order is the one of the greedy heuristic of Puerta et al. (2021),
+    built from the end: each step takes the variable that needs the fewest
+    arc changes to become a sink of every DAG, counting the arcs reversed and
+    the ones added to keep the independences valid, and removes it from them.
+    Ties go to the lowest index.
+
+    Parameters
+    ----------
+    dags : sequence of DAG
+        DAGs over the same variables.
+
+    Returns
+    -------
+    list of int
+        The variables, each one after its parents in the fusion.
+
+    Raises
+    ------
+    ValueError
+        If there is no DAG or they differ in the number of nodes.
+
+    See Also
+    --------
+    smallest_fusion : Searches for the order with the fewest arcs, more slowly.
+
+    Examples
+    --------
+    >>> from causalbase.graph import DAG
+    >>> from causalbase.metrics import fusion_order
+    >>> chain = DAG.from_edges(3, [(0, 1), (1, 2)])
+    >>> fork = DAG.from_edges(3, [(1, 0), (1, 2)])
+    >>> fusion_order([chain, fork])
+    [1, 0, 2]
+    """
+    order: list[int] = kernels.heuristic_order(_stack(dags)).tolist()
+    return order
+
+
+def fusion(dags: Sequence[DAG], order: Sequence[int] | None = None) -> DAG:
     """Return the fusion of `dags` for an order of the variables.
 
     Parameters
     ----------
     dags : sequence of DAG
         DAGs over the same variables.
-    order : sequence of int
-        The variables, each one after its parents in the fusion.
+    order : sequence of int, optional
+        The variables, each one after its parents in the fusion. The default
+        is the order of :func:`fusion_order`.
 
     Returns
     -------
@@ -162,7 +207,7 @@ def fusion(dags: Sequence[DAG], order: Sequence[int]) -> DAG:
     [(0, 1), (2, 1)]
     """
     adjs = _stack(dags)
-    sigma = _order(order, adjs.shape[1])
+    sigma = kernels.heuristic_order(adjs) if order is None else _order(order, adjs.shape[1])
     return DAG.from_amat(kernels.wide_fusion(*kernels.lists(adjs), sigma))
 
 

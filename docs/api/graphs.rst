@@ -45,6 +45,7 @@ Metrics
    metrics.fsim
    metrics.smallest_fusion
    metrics.fusion
+   metrics.fusion_order
    metrics.minimal_imap
    metrics.edge_scores
    metrics.compare_edges

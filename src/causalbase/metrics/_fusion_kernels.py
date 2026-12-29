@@ -24,6 +24,7 @@ __all__ = [
     "boundary",
     "common_sinks",
     "fusion_cost",
+    "heuristic_order",
     "lists",
     "lowest_bit",
     "masks",
@@ -973,6 +974,141 @@ def wide_masks(adjs: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
                     for x in range(words):
                         ancs[i, v, x] |= ancs[i, u, x]
     return pas, chs, ancs
+
+
+@njit(cache=True)
+def _sink_cost(pa: np.ndarray, ch: np.ndarray, x: int, union: np.ndarray) -> int:
+    """Return the arcs reversed and added to make `x` a sink, by the count of Puerta et al. (2021).
+
+    `union` is scratch space for a set.
+    """
+    words = pa.shape[1]
+    union[:] = 0
+    cost = 0
+    for k in range(words):
+        left = ch[x, k]
+        while left != 0:
+            c = k * _WORD + lowest_bit(left)
+            left &= left - 1
+            cost += 1
+            for j in range(words):
+                cost += popcount(pa[x, j] & ~pa[c, j])
+                union[j] |= pa[c, j]
+    union[x // _WORD] &= ~(1 << (x % _WORD))
+    for j in range(words):
+        cost += popcount(union[j] & ~(pa[x, j] | ch[x, j]))
+    return cost
+
+
+@njit(cache=True)
+def _first_child(ch: np.ndarray, kids: np.ndarray, below: np.ndarray, stack: np.ndarray) -> int:
+    """Return the position in `kids`, children of a variable, of the first no other one reaches.
+
+    Its arc can be reversed without a cycle. `below` and `stack` are scratch space.
+    """
+    below[:] = 0
+    top = kids.shape[0]
+    stack[:top] = kids
+    while top > 0:
+        top -= 1
+        v = stack[top]
+        for j in range(ch.shape[1]):
+            new = ch[v, j] & ~below[j]
+            below[j] |= new
+            while new != 0:
+                stack[top] = j * _WORD + lowest_bit(new)
+                new &= new - 1
+                top += 1
+    i = 0
+    while below[kids[i] // _WORD] >> (kids[i] % _WORD) & 1:
+        i += 1
+    return i
+
+
+@njit(cache=True)
+def _remove_as_sink(
+    pa: np.ndarray, ch: np.ndarray, x: int, kids: np.ndarray, near: np.ndarray, stack: np.ndarray
+) -> None:
+    """Reverse the arcs that leave `x`, each covered first, and remove `x` from the DAG.
+
+    Leaves in `near` the variables that were adjacent to `x` at the end, the
+    only ones whose `_sink_cost` may have changed. `kids` and `stack` are
+    scratch space.
+    """
+    words = pa.shape[1]
+    count = 0
+    for k in range(words):
+        left = ch[x, k]
+        while left != 0:
+            kids[count] = k * _WORD + lowest_bit(left)
+            left &= left - 1
+            count += 1
+    x_word, x_bit = x // _WORD, 1 << (x % _WORD)
+    while count > 0:
+        i = _first_child(ch, kids[:count], near, stack) if count > 1 else 0
+        c = kids[i]
+        count -= 1
+        for j in range(i, count):
+            kids[j] = kids[j + 1]
+        c_word, c_bit = c // _WORD, 1 << (c % _WORD)
+        pa[c, x_word] &= ~x_bit
+        for k in range(words):
+            left = pa[x, k] & ~pa[c, k]
+            while left != 0:
+                ch[k * _WORD + lowest_bit(left), c_word] |= c_bit
+                left &= left - 1
+            pa[c, k] |= pa[x, k]
+            pa[x, k] = pa[c, k]
+        pa[x, c_word] |= c_bit
+        ch[x, c_word] &= ~c_bit
+    for k in range(words):
+        near[k] = left = pa[x, k]
+        pa[x, k] = 0
+        while left != 0:
+            ch[k * _WORD + lowest_bit(left), x_word] &= ~x_bit
+            left &= left - 1
+
+
+@njit(cache=True)
+def heuristic_order(adjs: np.ndarray) -> np.ndarray:
+    """Return the order of the heuristic of Puerta et al. (2021) for the DAGs of `adjs`.
+
+    It is built from the end. Each step takes the variable that costs the
+    fewest arcs to make a sink of every DAG, the lowest on ties, and removes
+    it from them. Only its neighbours need their costs computed again.
+    """
+    pas, chs, _ = wide_masks(adjs)
+    r, n, words = pas.shape
+    costs = np.empty((r, n), dtype=np.int64)
+    near = np.empty(words, dtype=np.int64)
+    union = np.empty(words, dtype=np.int64)
+    kids = np.empty(n, dtype=np.int64)
+    stack = np.empty(2 * n, dtype=np.int64)
+    total = np.zeros(n, dtype=np.int64)
+    for i in range(r):
+        for v in range(n):
+            costs[i, v] = _sink_cost(pas[i], chs[i], v, union)
+            total[v] += costs[i, v]
+    placed = np.zeros(n, dtype=np.bool_)
+    order = np.empty(n, dtype=np.int64)
+    for last in range(n - 1, -1, -1):
+        x = -1
+        for v in range(n):
+            if not placed[v] and (x < 0 or total[v] < total[x]):
+                x = v
+        order[last] = x
+        placed[x] = True
+        for i in range(r):
+            _remove_as_sink(pas[i], chs[i], x, kids, near, stack)
+            for k in range(words):
+                left = near[k]
+                while left != 0:
+                    v = k * _WORD + lowest_bit(left)
+                    left &= left - 1
+                    cost = _sink_cost(pas[i], chs[i], v, union)
+                    total[v] += cost - costs[i, v]
+                    costs[i, v] = cost
+    return order
 
 
 @njit(cache=True)

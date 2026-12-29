@@ -123,7 +123,7 @@ def _threads(discrete: bool) -> None:
 
 def _rest(discrete: bool) -> None:
     from causalbase.graph import DAG, dag_to_pag
-    from causalbase.metrics import fsim, shd, sid
+    from causalbase.metrics import fsim, fusion, shd, sid
 
     if not discrete:
         cb.RCD().fit(_data(discrete))
@@ -135,6 +135,7 @@ def _rest(discrete: bool) -> None:
         dag_to_pag(first, [0])
         sid(first, second)
         fsim(first, second, exact=False)
+        fusion([first, second])
 
 
 _GROUPS: tuple[tuple[str, Callable[[bool], None]], ...] = (

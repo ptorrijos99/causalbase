@@ -5,6 +5,7 @@ from causalbase.metrics.independence import (
     FusionResult,
     fsim,
     fusion,
+    fusion_order,
     minimal_imap,
     smallest_fusion,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "edge_scores",
     "fsim",
     "fusion",
+    "fusion_order",
     "graph_record",
     "minimal_imap",
     "shd",

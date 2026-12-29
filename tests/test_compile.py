@@ -28,7 +28,7 @@ FITS = textwrap.dedent(
 
     import causalbase as cb
     from causalbase.datasets import load_asia
-    from causalbase.metrics import fsim, shd, sid
+    from causalbase.metrics import fsim, fusion, shd, sid
 
     asia = load_asia()
     x = np.random.default_rng(0).normal(size=(300, 8))
@@ -62,6 +62,7 @@ FITS = textwrap.dedent(
         cb.FCI(test=test, missing="em", knowledge=cb.Knowledge(roots=[0])).fit(data)
     learned = cb.GES().fit(asia.data)
     shd(learned.cpdag_, asia.truth), sid(asia.truth, learned.dag_), fsim(asia.truth, learned.dag_)
+    fusion([asia.truth, learned.dag_])
     print(sorted(set(compiled)))
     """
 )
