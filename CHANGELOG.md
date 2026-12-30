@@ -2,7 +2,9 @@
 
 All notable changes to causalbase are listed here. The project follows [semantic versioning](https://semver.org/); before 1.0.0, a minor release may change the API, and the changelog says how.
 
-## Unreleased
+## 0.5.0 (2026-12-30)
+
+Adds the heuristic order for the fusion of several DAGs, which `fusion` now takes by default.
 
 ### Added
 
